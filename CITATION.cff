@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this research prototype, cite it as software and include the version and access date."
+title: "SAYANOX ECHO-TRACE"
+type: software
+authors:
+  - family-names: Mahata
+    given-names: Sayan
+version: 0.1.0
+date-released: "2026-12-08"
+license: Apache-2.0
+repository-code: "https://github.com/sayan9168/SAYANOX-ECHO-TRACE"
+abstract: "An experimental cybersecurity research prototype for evidence-completeness-aware threat reasoning. The initial release implements normalized event ingestion and an append-only hash-chained SQLite evidence ledger."
