@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "datasets": [],
+  "instructions": "Do not commit third-party datasets unless their license explicitly permits redistribution. Record dataset name, version, canonical source URL, license, retrieval date, SHA-256, preprocessing steps, and citation before running experiments."
+}
