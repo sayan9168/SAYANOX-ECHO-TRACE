@@ -6,7 +6,7 @@
 Project: SAYANOX ECHO-TRACE.
 
 ## Status and claim discipline
-This is a proposed research direction, not a validated invention. No novelty, patentability, detection superiority, or real-world effectiveness claim is made. The first implementation is an event ledger only.
+This is a proposed research direction, not a validated invention. No novelty, patentability, detection superiority, or real-world effectiveness claim is made. The current implementation includes an event ledger, local integrity checks, portable unsigned checkpoints, filtered queries, heartbeat-slot coverage, a median-rate comparison over operator-selected baselines, an observed-edge provenance graph, and seeded synthetic event-drop sensitivity analysis. These utilities are research scaffolding: the rate comparison is not a calibrated EDE, graph connectivity is not causal reasoning, and synthetic dropout does not recover missing events.
 
 ## Problem
 Host and network security analytics operate on partial observations. Events can be absent because of sensor downtime, dropped messages, filtering, queue overflow, clock errors, workload changes, or adversarial interference. A downstream detector may interpret missing evidence as benign absence, or overreact to ordinary changes in event volume.
@@ -29,7 +29,7 @@ Out of scope: exploitation, stealth, persistence, unauthorized access, automatic
 ## Threat model
 Potential failures include accidental loss, duplication, delay, reordering, sensor process failure, filtering, configuration drift, workload changes, compromised event sources, and deliberate selective suppression.
 
-The initial prototype assumes the host running the ledger and its database are not fully compromised. A local hash chain cannot defend against an actor able to rewrite the entire database and recompute all hashes. External checkpointing and protected signing keys are future work.
+The prototype assumes the host running the ledger and its database are not fully compromised. A local hash chain cannot defend against an actor able to rewrite the entire database and recompute all hashes. Portable unsigned checkpoints are implemented, but they only help when protected independently from the database; protected signing keys and managed external anchoring remain future work.
 
 ## Scientific safeguards
 - Separate training, validation, and test data by time, host, or scenario.

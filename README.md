@@ -2,92 +2,178 @@
 
 **Evidence-Completeness-Aware Threat Reasoning**
 
-An experimental, software-only cybersecurity research system for normalized event ingestion, tamper-evident evidence storage, telemetry completeness analysis, provenance-oriented reasoning, and uncertainty-aware investigation.
+An experimental, software-only cybersecurity research system for normalized event ingestion, tamper-evident evidence storage, explicit telemetry schedule-coverage analysis, provenance-oriented investigation, and uncertainty-aware reasoning.
 
-> **Research status:** Early prototype. This initial release implements Phase 1: normalized event ingestion and an append-only, hash-chained SQLite evidence ledger. The Evidence Deficit Estimator (EDE), Counterfactual Evidence Engine (CER), and Uncertainty-Aware Attack Reasoner (UAAR) are proposed research modules and are not implemented yet.
+> **Research status:** Early prototype. This release provides a normalized event model, an append-only hash-chained SQLite ledger, portable checkpoints, filtered queries, heartbeat-slot coverage, a baseline-relative event-volume deficit estimate, an observed-event provenance graph, and reproducible synthetic-missingness sensitivity analysis. These are explainable research utilities—not a validated intrusion detector, causal reconstruction engine, calibrated EDE, or proof that security events were lost. UAAR and scientifically validated conclusions remain future work.
 
 ## Research problem
 
 Security monitoring systems reason from partial observations. Events can be absent because of sensor downtime, dropped messages, filtering, queue overflow, clock errors, workload changes, or deliberate interference. An absent event is not proof that the event did not occur.
 
-ECHO-TRACE investigates how evidence quality and uncertainty can be represented explicitly, and how missing telemetry may affect downstream threat assessments.
+ECHO-TRACE investigates how evidence quality and uncertainty can be represented explicitly, and how missing telemetry may affect downstream threat assessments. This repository does not claim scientific validation, novelty, or operational effectiveness.
 
-## Implemented in v0.1.0
+## Included features
 
-- Strict normalization of JSON security events.
-- UTC timestamp handling and deterministic canonical serialization.
-- SQLite-backed append-only evidence ledger.
-- SHA-256 event digests and a hash chain across ledger records.
-- Idempotent ingestion of identical events.
-- Detection of conflicting reuse of an event identifier.
-- Ledger integrity verification.
-- JSON Lines CLI for ingestion and verification.
-- Unit tests and a reproducible local development setup.
+- Strict normalization of JSON security events, UTC timestamps, and deterministic canonical serialization.
+- SQLite-backed append-only evidence ledger with SHA-256 event digests and a hash chain.
+- Idempotent ingestion and detection of conflicting reuse of an event identifier.
+- Integrity verification, including record-to-event identifier consistency.
+- Portable SHA-256 checkpoints for anchoring a verified ledger prefix outside the database.
+- JSONL queries with exact source, entity, event-type, time-range, and pagination filters.
+- Explicit heartbeat schedule coverage per operator-supplied source and time window, including missing-slot intervals.
+- Baseline-relative event-volume estimates using operator-selected historical windows and per-source/event-type rates.
+- Provenance graph edges that retain observed event IDs, plus clearly labelled inferred connectivity paths.
+- Seeded synthetic event-drop simulations that measure directed graph reachability sensitivity without changing ledger data.
+- Local-only CLI, standard-library runtime dependencies, and automated tests.
 
 ## Not implemented
 
-- Production endpoint monitoring or kernel-level sensors.
-- A validated intrusion-detection model.
-- Recovery of genuinely missing events.
-- Automatic containment or blocking.
+- Production endpoint monitoring, trusted sensor attestation, or kernel-level collection.
+- A calibrated/generalized evidence-deficit estimator or validated intrusion-detection model. The included median-rate comparison is an exploratory baseline, not a calibrated EDE.
+- Causal provenance reasoning, attack-path detection, or counterfactual event reconstruction. The graph paths are connectivity-only; the missingness feature only deletes records in simulation.
+- Recovery of genuinely missing events or proof that a quiet source is unhealthy.
+- Automatic containment, blocking, remediation, or destructive response.
+- Externally signed checkpoints, protected key management, or remote checkpoint storage.
 - Demonstrated novelty, patentability, or superiority over existing systems.
 
-Counterfactual events, when implemented, will be explicitly labelled as simulated hypotheses and never represented as observed facts.
+Counterfactual events, if later implemented, must be explicitly labelled as simulated hypotheses and never represented as observed facts.
 
 ## Quick start
 
 Requires Python 3.10 or newer.
 
-    python -m venv .venv
-    source .venv/bin/activate
-    python -m pip install -e ".[dev]"
-    pytest
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[dev]"
+python -m pytest
+```
 
-Create an events.jsonl file containing one JSON object per line:
+Create `events.jsonl` with one JSON object per line:
 
-    {"timestamp":"2026-01-01T10:00:00Z","source":"host-1","subject":"proc:42","object":"file:/tmp/demo","event_type":"file.write","attributes":{"bytes":12}}
-    {"timestamp":"2026-01-01T10:00:01Z","source":"host-1","subject":"proc:42","object":"net:example.test:443","event_type":"network.connect","attributes":{"protocol":"tcp"}}
+```json
+{"timestamp":"2026-01-01T10:00:00Z","source":"host-1","subject":"proc:42","object":"file:/tmp/demo","event_type":"file.write","attributes":{"bytes":12}}
+{"timestamp":"2026-01-01T10:01:00Z","source":"host-1","subject":"sensor","object":"collector","event_type":"telemetry.heartbeat"}
+```
 
-Ingest and verify:
+Ingest, inspect, and verify:
 
-    echotrace ingest --db ./echotrace.db --input ./events.jsonl
-    echotrace verify --db ./echotrace.db
+```sh
+echotrace ingest --db ./echotrace.db --input ./events.jsonl
+echotrace stats --db ./echotrace.db
+echotrace query --db ./echotrace.db --source host-1 --since 2026-01-01T00:00:00Z
+echotrace verify --db ./echotrace.db
+```
 
 Without installing the console script:
 
-    PYTHONPATH=src python -m echotrace.cli verify --db ./echotrace.db
+```sh
+PYTHONPATH=src python -m echotrace.cli verify --db ./echotrace.db
+```
+
+## CLI features
+
+### Query events
+
+`query` writes one JSON object per matching ledger row to stdout. The result includes the normalized event, its sequence, event digest, chain digest, and ingestion time. Filters are exact matches (event type is lowercased), `--since` is inclusive, `--until` is exclusive, and results remain in append order.
+
+```sh
+echotrace query --db ./echotrace.db \
+  --source host-1 --event-type file.write \
+  --since 2026-01-01T00:00:00Z --until 2026-01-02T00:00:00Z \
+  --limit 100 --offset 0
+```
+
+### Heartbeat schedule coverage
+
+Only run this report when the chosen event type represents a heartbeat with a known expected interval. Supply every source expected in the analysis window; a source with no matching records is included in the result. Windows are half-open (`[start, end)`), slots are aligned to `--start`, and a final partial slot counts as one slot.
+
+```sh
+echotrace coverage --db ./echotrace.db \
+  --source host-1 --source host-2 \
+  --event-type telemetry.heartbeat --interval-seconds 60 \
+  --start 2026-01-01T10:00:00Z --end 2026-01-01T11:00:00Z
+```
+
+The report provides expected and observed slots, a fraction, and compressed missing intervals. It means only that no matching heartbeat record was found in a scheduled slot. It does **not** imply that a security event was missed, establish why a heartbeat is absent, or prove source health between heartbeats. The source list and expected interval are operator-supplied assumptions, not learned values.
+
+### Baseline-relative event-volume estimate
+
+`deficit` compares the target-window event count with the median per-hour rates from one or more user-selected historical windows. Each source and event type must be specified, so expected sources/categories with zero target records remain visible. Baseline windows must be disjoint from each other and from the target window; rates are scaled to the target duration.
+
+```sh
+echotrace deficit --db ./echotrace.db \
+  --source host-1 --event-type file.write \
+  --baseline-window 2026-01-01T00:00:00Z/2026-01-01T01:00:00Z \
+  --baseline-window 2026-01-01T01:00:00Z/2026-01-01T03:00:00Z \
+  --start 2026-01-01T03:00:00Z --end 2026-01-01T05:00:00Z
+```
+
+The output reports baseline rates, expected volume, observed volume, and a non-negative estimated shortfall. A zero median baseline rate produces “not estimable,” not a fabricated zero-deficit conclusion. Baseline choice, workload shifts, seasonality, and sampling quality affect the result. This is a transparent rate comparison, not a calibrated statistical model or evidence that any particular events went missing.
+
+### Provenance graph
+
+Each event contributes a directed subject-to-object edge that retains its sequence and event ID. Request a summary, include edges, or find a bounded shortest connectivity path:
+
+```sh
+echotrace provenance --db ./echotrace.db --include-edges
+echotrace provenance --db ./echotrace.db --from-entity proc:42 --to-entity net:example.test:443 --max-hops 8
+```
+
+The individual edges are copied from observed records. A multi-edge path is labelled as an inferred connectivity path: it does not establish chronology, causality, attack activity, or event completeness.
+
+### Synthetic missingness sensitivity
+
+The counterfactual command applies seeded, independent event-level dropout to an in-memory graph and reports how directed entity reachability changes. It never edits ledger data or creates replacement events.
+
+```sh
+echotrace counterfactual --db ./echotrace.db --drop-rate 0.2 --runs 100 --seed 42
+```
+
+Optional source, event-type, and time filters narrow the simulated dataset. The result is marked `simulated_missingness`; it measures sensitivity under the selected synthetic dropout assumption, not a probability that records were actually lost and not an attack score. Repeating a run with the same ledger, filters, and seed produces the same result.
+
+### External ledger checkpoints
+
+Create a checkpoint after verifying that the database is intact:
+
+```sh
+echotrace checkpoint --db ./echotrace.db --output /secure/offline/echotrace-checkpoint.json
+echotrace verify --db ./echotrace.db --checkpoint /secure/offline/echotrace-checkpoint.json
+```
+
+A checkpoint records the sequence number and chain hash for a ledger prefix. Verification checks both the complete local chain and the anchored prefix; appending later events is allowed. Keep a copy in storage with protection independent of the database. A checkpoint stored beside the database under the same controls can be modified along with it and provides no independent trust anchor. Checkpoints are not signed, and file-system permissions/backups are outside this prototype's guarantees.
 
 ## Event schema
 
 | Field | Required | Meaning |
 |---|---:|---|
-| timestamp | yes | ISO-8601 timestamp with timezone |
-| source | yes | Sensor or event-source identifier |
-| subject | yes | Initiating entity, such as a process |
-| object | yes | Target entity, such as a file or network endpoint |
-| event_type | yes | Event category |
-| attributes | no | Event-specific JSON object |
-| event_id | no | Stable caller-supplied ID; otherwise deterministically generated |
+| `timestamp` | yes | ISO-8601 timestamp with timezone |
+| `source` | yes | Sensor or event-source identifier |
+| `subject` | yes | Initiating entity, such as a process |
+| `object` | yes | Target entity, such as a file or network endpoint |
+| `event_type` | yes | Event category |
+| `attributes` | no | Event-specific JSON object |
+| `event_id` | no | Stable caller-supplied ID; otherwise deterministically generated |
 
 Timestamps without a timezone are rejected to avoid ambiguous ordering.
 
 ## Integrity model and limitations
 
-Each record stores a SHA-256 digest of its canonical event JSON and a chain digest that commits to the previous ledger record. This makes many forms of accidental or unauthorized modification detectable during verification.
+Each record stores a SHA-256 digest of canonical event JSON and a chain digest that commits to the previous ledger record. SQLite triggers reject ordinary update and delete statements. Verification detects many forms of accidental or unauthorized modification. A checkpoint can make changes to an already-anchored prefix detectable if the checkpoint is protected independently.
 
-A hash chain does **not** prove that all events were collected, that a sensor was trustworthy, or that an attacker could not rewrite the entire database and recompute the chain. Stronger guarantees require externally anchored checkpoints, protected keys, trusted collection, and independent monitoring.
+A local hash chain does **not** prove that all events were collected, that a sensor was trustworthy, or that an attacker could not rewrite the entire database and recompute the chain. Stronger guarantees require externally protected checkpoints, protected signing keys, trusted collection, and independent monitoring.
 
 ## Research plan
 
-1. Phase 0 — Research foundation: literature review, patent landscape, hypotheses, protocol, and threat model.
-2. Phase 1 — Evidence ledger: implemented in this initial release.
-3. Phase 2 — Evidence Deficit Estimator: planned.
-4. Phase 3 — Provenance graph: planned.
-5. Phase 4 — Counterfactual evidence analysis: planned.
+1. Phase 0 — Research foundation: initial literature map, hypotheses, and threat model; systematic prior-art review remains.
+2. Phase 1 — Evidence ledger: implemented.
+3. Phase 2 — Evidence completeness: initial heartbeat coverage and median-rate deviation utilities implemented; calibrated/generalized EDE remains planned.
+4. Phase 3 — Provenance: observed-edge graph and connectivity paths implemented; temporal/causal reasoning remains planned.
+5. Phase 4 — Counterfactual analysis: seeded synthetic dropout sensitivity implemented; counterfactual event reconstruction remains planned.
 6. Phase 5 — Uncertainty calibration and reporting: planned.
 7. Phase 6 — Benchmarking and ablation studies: planned.
 
-See docs/ for research materials and CHANGELOG.md for implementation history.
+See `docs/` for architecture, threat model, and research materials; see `CHANGELOG.md` for release history.
 
 ## Responsible research
 
@@ -95,7 +181,7 @@ Use only systems and datasets you own or are explicitly authorized to analyze. T
 
 ## License
 
-Apache License 2.0. See LICENSE.
+Apache License 2.0. See `LICENSE`.
 
 ## Citation
 

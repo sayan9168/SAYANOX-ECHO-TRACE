@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0 — Evidence analysis and simulation foundations
+
+- Added a transparent baseline-rate event-volume deviation estimator over explicit, non-overlapping historical windows.
+- Added observed subject-to-object provenance graphs with event references and bounded connectivity-path queries.
+- Added seeded synthetic event-drop sensitivity simulations that do not mutate the ledger or fabricate observations.
+- Expanded CLI coverage for deficit, provenance, and counterfactual analysis; all analysis commands verify the ledger first.
+- Added explicit evidence-class labels, interpretation warnings, analysis documentation, and unit/CLI integration tests.
+- Retained all 0.2.0 checkpoint, filtered-query, heartbeat-coverage, and integrity improvements.
+
+## 0.2.0 — Ledger analysis and checkpointing
+
+- Added portable SHA-256 checkpoints for verified ledger prefixes and optional checkpoint-aware verification.
+- Added filtered, paginated JSONL ledger queries with event-time bounds.
+- Added explicit heartbeat-slot coverage reporting with expected-source handling and compressed missing intervals.
+- Strengthened verification with canonical JSON and event-ID consistency checks.
+- Fixed `:memory:` ledgers so records persist across method connections.
+- Added architecture and threat-model documentation; clarified the boundary between heartbeat schedule coverage and generalized evidence-completeness research.
+- Expanded tests for checkpoint, query, in-memory, coverage, and CLI behavior.
+
 ## 0.1.0 — Initial research prototype
 
 - Added validated security event model and deterministic normalization.
