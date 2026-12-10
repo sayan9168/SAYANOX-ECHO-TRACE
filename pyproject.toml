@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sayanox-echo-trace"
-version = "0.4.0"
+version = "0.5.0"
 description = "Evidence-completeness-aware cybersecurity research prototype"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [{ name = "Sayan Mahata" }]
-keywords = ["cybersecurity", "security-research", "event-ledger", "telemetry", "provenance"]
+keywords = ["cybersecurity", "security-research", "event-ledger", "telemetry", "provenance", "uncertainty", "calibration"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",

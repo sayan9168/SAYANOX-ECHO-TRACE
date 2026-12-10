@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import math
+import random
 import re
 from statistics import median
 from typing import Any, Iterable, Mapping, Sequence
@@ -60,6 +61,30 @@ def _normalized_unique(values: Iterable[str], name: str, *, lowercase: bool = Fa
     return normalized_values
 
 
+def _percentile(values: Sequence[float], fraction: float) -> float:
+    ordered = sorted(values)
+    position = fraction * (len(ordered) - 1)
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    weight = position - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+
+def _bootstrap_median_interval(
+    rates: tuple[float, ...],
+    *,
+    runs: int,
+    generator: random.Random,
+) -> tuple[float, float] | None:
+    if len(rates) < 2 or runs == 0:
+        return None
+    medians: list[float] = []
+    for _ in range(runs):
+        sample = [rates[generator.randrange(len(rates))] for _ in rates]
+        medians.append(float(median(sample)))
+    return _percentile(medians, 0.05), _percentile(medians, 0.95)
+
+
 @dataclass(frozen=True, slots=True)
 class RateDeficitEstimate:
     """A per-source/category event-volume comparison against selected history."""
@@ -74,6 +99,12 @@ class RateDeficitEstimate:
     deficit_fraction: float | None
     estimable: bool
     reason: str | None = None
+    bootstrap_runs: int = 0
+    bootstrap_seed: int = 42
+    baseline_rate_bootstrap_interval: tuple[float, float] | None = None
+    expected_count_bootstrap_interval: tuple[float, float] | None = None
+    deficit_count_bootstrap_interval: tuple[float, float] | None = None
+    uncertainty_note: str = "Bootstrap interval not available."
 
     def to_dict(self) -> dict[str, Any]:
         rates = list(self.baseline_rates_per_hour)
@@ -93,6 +124,33 @@ class RateDeficitEstimate:
             "deficit_fraction": self.deficit_fraction,
             "estimable": self.estimable,
             "reason": self.reason,
+            "bootstrap_runs": self.bootstrap_runs,
+            "bootstrap_seed": self.bootstrap_seed,
+            "baseline_rate_bootstrap_percentile_interval": (
+                None
+                if self.baseline_rate_bootstrap_interval is None
+                else {
+                    "lower": self.baseline_rate_bootstrap_interval[0],
+                    "upper": self.baseline_rate_bootstrap_interval[1],
+                }
+            ),
+            "expected_count_bootstrap_percentile_interval": (
+                None
+                if self.expected_count_bootstrap_interval is None
+                else {
+                    "lower": self.expected_count_bootstrap_interval[0],
+                    "upper": self.expected_count_bootstrap_interval[1],
+                }
+            ),
+            "deficit_count_bootstrap_percentile_interval": (
+                None
+                if self.deficit_count_bootstrap_interval is None
+                else {
+                    "lower": self.deficit_count_bootstrap_interval[0],
+                    "upper": self.deficit_count_bootstrap_interval[1],
+                }
+            ),
+            "uncertainty_note": self.uncertainty_note,
             "interpretation": "Baseline-relative event-volume deviation only; not evidence that events were lost.",
         }
 
@@ -104,13 +162,26 @@ def estimate_rate_deficit(
     event_types: Iterable[str],
     baseline_windows: Sequence[TimeWindow],
     analysis_window: TimeWindow,
+    bootstrap_runs: int = 1000,
+    seed: int = 42,
 ) -> list[RateDeficitEstimate]:
     """Compare target counts to median per-hour rates from explicit baselines.
 
     All windows are half-open. Baseline windows must be mutually disjoint and
     must not overlap the analysis window. Different window durations are
-    normalized to rates before taking the median.
+    normalized to rates before taking the median. With at least two baseline
+    windows, seeded bootstrap resampling reports empirical 5th/95th percentile
+    intervals for the median rate and derived volume gap. These are descriptive
+    sensitivity intervals, not confidence or prediction intervals.
     """
+    if (
+        isinstance(bootstrap_runs, bool)
+        or not isinstance(bootstrap_runs, int)
+        or not 0 <= bootstrap_runs <= 10_000
+    ):
+        raise ValueError("bootstrap_runs must be an integer from 0 to 10000")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError("seed must be an integer")
     sources = _normalized_unique(expected_sources, "source")
     kinds = _normalized_unique(event_types, "event_type", lowercase=True)
     target_start, target_end = _parse_window(analysis_window, "analysis_window")
@@ -165,13 +236,25 @@ def estimate_rate_deficit(
                 break
 
     estimates: list[RateDeficitEstimate] = []
+    generator = random.Random(seed)
     for source in sources:
         for kind in kinds:
             key = (source, kind)
             rates = tuple(count / hours for count, hours in zip(baseline_counts[key], baseline_hours))
             expected_rate = float(median(rates))
             observed = observed_counts[key]
+            rate_interval = _bootstrap_median_interval(rates, runs=bootstrap_runs, generator=generator)
+            actual_bootstrap_runs = bootstrap_runs if rate_interval is not None else 0
             if not math.isfinite(expected_rate) or expected_rate <= 0:
+                if rate_interval is not None:
+                    uncertainty_note = (
+                        "Baseline-rate resampling is descriptive; zero median means no positive volume "
+                        "estimate is available."
+                    )
+                elif len(rates) < 2:
+                    uncertainty_note = "At least two baseline windows are required for an empirical interval."
+                else:
+                    uncertainty_note = "Bootstrap intervals disabled by bootstrap_runs=0."
                 estimates.append(
                     RateDeficitEstimate(
                         source=source,
@@ -184,12 +267,33 @@ def estimate_rate_deficit(
                         deficit_fraction=None,
                         estimable=False,
                         reason="median baseline rate is zero; no positive volume expectation is available",
+                        bootstrap_runs=actual_bootstrap_runs,
+                        bootstrap_seed=seed,
+                        baseline_rate_bootstrap_interval=rate_interval,
+                        uncertainty_note=uncertainty_note,
                     )
                 )
                 continue
 
             expected_count = expected_rate * target_hours
             deficit = max(0.0, expected_count - observed)
+            expected_interval = None
+            deficit_interval = None
+            if rate_interval is not None:
+                expected_interval = (rate_interval[0] * target_hours, rate_interval[1] * target_hours)
+                deficit_interval = (
+                    max(0.0, expected_interval[0] - observed),
+                    max(0.0, expected_interval[1] - observed),
+                )
+            if rate_interval is not None:
+                uncertainty_note = (
+                    "Empirical bootstrap percentiles from selected baseline windows; not a confidence "
+                    "or prediction interval."
+                )
+            elif len(rates) < 2:
+                uncertainty_note = "At least two baseline windows are required to summarize baseline variability."
+            else:
+                uncertainty_note = "Bootstrap intervals disabled by bootstrap_runs=0."
             estimates.append(
                 RateDeficitEstimate(
                     source=source,
@@ -201,6 +305,12 @@ def estimate_rate_deficit(
                     estimated_deficit_count=deficit,
                     deficit_fraction=deficit / expected_count,
                     estimable=True,
+                    bootstrap_runs=actual_bootstrap_runs,
+                    bootstrap_seed=seed,
+                    baseline_rate_bootstrap_interval=rate_interval,
+                    expected_count_bootstrap_interval=expected_interval,
+                    deficit_count_bootstrap_interval=deficit_interval,
+                    uncertainty_note=uncertainty_note,
                 )
             )
     return estimates

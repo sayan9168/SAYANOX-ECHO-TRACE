@@ -50,11 +50,19 @@ def test_deficit_provenance_and_counterfactual_cli(tmp_path, capsys):
         "--baseline-window", "2026-01-01T00:00:00Z/2026-01-01T01:00:00Z",
         "--baseline-window", "2026-01-01T01:00:00Z/2026-01-01T03:00:00Z",
         "--start", "2026-01-01T03:00:00Z", "--end", "2026-01-01T05:00:00Z",
+        "--bootstrap-runs", "200", "--seed", "7",
     ]) == 0
-    deficit = json.loads(capsys.readouterr().out)["estimates"][0]
+    deficit_report = json.loads(capsys.readouterr().out)
+    deficit = deficit_report["estimates"][0]
     assert deficit["expected_rate_per_hour"] == 3.0
     assert deficit["observed_count"] == 4
     assert deficit["estimated_deficit_count"] == 2.0
+    assert deficit_report["bootstrap"]["runs"] == 200
+    assert deficit_report["bootstrap"]["seed"] == 7
+    assert deficit_report["bootstrap"]["percentiles"] == [5, 95]
+    assert "sampled with replacement" in deficit_report["bootstrap"]["resampling_unit"]
+    assert deficit["bootstrap_runs"] == 200
+    assert "not confidence or prediction intervals" in deficit_report["warning"]
 
     assert main([
         "provenance", "--db", str(database), "--from-entity", "proc:1", "--to-entity", "net:example.test:443",

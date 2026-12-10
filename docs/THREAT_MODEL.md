@@ -2,7 +2,7 @@
 
 ## Scope and security objective
 
-This model covers the local research prototype: normalized JSONL ingestion, SQLite ledger storage, hash-chain verification, portable checkpoints, record queries, heartbeat coverage, baseline-relative rate comparison, observed-event provenance graphs, and seeded synthetic-missingness experiments. The objective is to preserve event provenance and make some classes of ledger modification detectable while avoiding unsupported conclusions from absent telemetry.
+This model covers the local research prototype: normalized JSONL ingestion, SQLite ledger storage, hash-chain verification, portable checkpoints, record queries, heartbeat coverage, baseline-relative rate comparison with descriptive bootstrap summaries, observed-event provenance graphs, seeded synthetic-missingness experiments, and evaluation of caller-supplied probability/label CSVs. The objective is to preserve event provenance and make some classes of ledger modification detectable while avoiding unsupported conclusions from absent telemetry or overstatement of statistical evaluation outputs.
 
 It does not model a production sensor deployment or claim that the host, operating system, event sources, or operator are trustworthy.
 
@@ -22,6 +22,7 @@ It does not model a production sensor deployment or claim that the host, operati
 - Telemetry inactivity, delayed or missing heartbeat events, and an expected source that has no records during the analysis window.
 - Misinterpretation of low event volume against a selected historical baseline as proof that specific records are missing.
 - Misinterpretation of graph connectivity as causal/attack evidence, or of synthetic dropout results as real observed loss.
+- Malformed probability/label CSV input, or overinterpretation of binned calibration metrics and baseline resampling percentiles as validated performance or inferential intervals.
 
 ## Controls in this prototype
 
@@ -32,9 +33,10 @@ It does not model a production sensor deployment or claim that the host, operati
 - Checkpoint parsing validates schema and digest shape. Checkpoint verification checks an anchored prefix as well as the full current chain.
 - Heartbeat analysis requires the operator to provide expected source(s), schedule interval, event type, and half-open time window. Sources with zero matching records remain visible in the output.
 - Coverage output states its limited interpretation. The tool does not generate replacement events or perform automated response.
-- Baseline-rate output includes the selected source/category, per-window rates, observed count, and an explicit not-estimable state for zero median baseline rates.
+- Baseline-rate output includes the selected source/category, per-window rates, observed count, and an explicit not-estimable state for zero median baseline rates. Seeded bootstrap resampling is bounded, records its seed, and labels percentiles as descriptive sensitivity summaries—not confidence or prediction intervals.
+- Calibration CSV parsing requires unique headers and the probability/label columns, rejects malformed row widths and invalid values, and reports metric definitions and limitations. The evaluator does not fit or transform a predictor; one-class samples trigger a warning.
 - Provenance edges retain supporting event IDs; derived paths are labelled inferred connectivity. Synthetic missingness reports disclose the Bernoulli dropout assumption, seed, and simulated outcome class.
-- Analysis commands verify the ledger before processing records.
+- Ledger-backed analysis commands verify the ledger before processing records. The standalone calibration evaluator does not open a ledger and is explicitly limited to caller-supplied CSV values.
 - Event export is written through a temporary file, avoids overwriting by default, supports explicit replacement, and reports a SHA-256 digest of its exact bytes.
 - Dropout sweeps are seeded and bounded by run/rate limits; outputs identify themselves as simulations and describe empirical percentiles without calling them confidence intervals.
 
@@ -44,6 +46,7 @@ It does not model a production sensor deployment or claim that the host, operati
 - The database and application are not being manipulated by an attacker with unrestricted host or database access during use.
 - For heartbeat reports, the supplied event type is a meaningful heartbeat and the supplied interval and expected source list are appropriate for the experiment.
 - Checkpoints used as external anchors are protected independently from the database.
+- User-supplied probabilities and labels are meaningful for the intended evaluation and labels are correct; the tool does not verify their provenance or sampling design.
 
 These are explicit assumptions, not controls proven by the software.
 
@@ -55,6 +58,8 @@ These are explicit assumptions, not controls proven by the software.
 - Hash chaining does not prevent deletion of the entire database or denial of service.
 - Heartbeat schedule coverage does not establish why a slot is empty, the health of a sensor between heartbeats, or completeness of security events.
 - Baseline-rate deviations can be caused by benign workload changes, seasonality, configuration changes, or unrepresentative baseline selection. The estimate is not statistically calibrated and does not identify lost records.
+- Baseline bootstrap percentiles describe sensitivity to resampling the selected windows equally, regardless of duration. They do not model count-level sampling noise, time dependence, workload covariates, baseline selection, or unobserved variation and must not be interpreted as confidence or prediction intervals.
+- Calibration metrics are only as meaningful as the supplied predictions, labels, sampling design, and bin choice. ECE/MCE can change with binning and sample composition; no generalization, predictor calibration, or detection quality is established.
 - Provenance paths are graph connectivity only. They are not temporally constrained and do not establish causality, intent, or an attack path.
 - Synthetic event dropout explores sensitivity under the chosen independent random deletion model. It is not a model of any real adversary or of actual loss mechanisms. Sweep percentiles are not confidence intervals.
 - Export checksums identify bytes but do not authenticate exports. An attacker able to replace both an export and its recorded checksum can rewrite them together.
