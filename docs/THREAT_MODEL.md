@@ -10,7 +10,7 @@ It does not model a production sensor deployment or claim that the host, operati
 
 - Canonical event records and their stable identifiers.
 - Ledger sequence, event digests, chain digests, and ingestion timestamps.
-- Independently retained checkpoint files.
+- Independently retained checkpoint files and local JSONL exports.
 - Correct interpretation of analysis outputs and separation of observed data from assumptions.
 
 ## Threats and failure modes considered
@@ -35,6 +35,8 @@ It does not model a production sensor deployment or claim that the host, operati
 - Baseline-rate output includes the selected source/category, per-window rates, observed count, and an explicit not-estimable state for zero median baseline rates.
 - Provenance edges retain supporting event IDs; derived paths are labelled inferred connectivity. Synthetic missingness reports disclose the Bernoulli dropout assumption, seed, and simulated outcome class.
 - Analysis commands verify the ledger before processing records.
+- Event export is written through a temporary file, avoids overwriting by default, supports explicit replacement, and reports a SHA-256 digest of its exact bytes.
+- Dropout sweeps are seeded and bounded by run/rate limits; outputs identify themselves as simulations and describe empirical percentiles without calling them confidence intervals.
 
 ## Assumptions
 
@@ -54,7 +56,8 @@ These are explicit assumptions, not controls proven by the software.
 - Heartbeat schedule coverage does not establish why a slot is empty, the health of a sensor between heartbeats, or completeness of security events.
 - Baseline-rate deviations can be caused by benign workload changes, seasonality, configuration changes, or unrepresentative baseline selection. The estimate is not statistically calibrated and does not identify lost records.
 - Provenance paths are graph connectivity only. They are not temporally constrained and do not establish causality, intent, or an attack path.
-- Synthetic event dropout explores sensitivity under the chosen independent random deletion model. It is not a model of any real adversary or of actual loss mechanisms.
+- Synthetic event dropout explores sensitivity under the chosen independent random deletion model. It is not a model of any real adversary or of actual loss mechanisms. Sweep percentiles are not confidence intervals.
+- Export checksums identify bytes but do not authenticate exports. An attacker able to replace both an export and its recorded checksum can rewrite them together.
 - Event records may contain sensitive information. This prototype does not implement encryption at rest, role-based access control, retention management, or redaction.
 - Query and verification resource use can grow with ledger size; large-scale performance hardening is future work.
 

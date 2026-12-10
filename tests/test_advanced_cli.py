@@ -70,3 +70,12 @@ def test_deficit_provenance_and_counterfactual_cli(tmp_path, capsys):
     assert counterfactual["outcome_class"] == "simulated_missingness"
     assert counterfactual["mean_simulated_reachable_ordered_pairs"] == 0.0
     assert counterfactual["mean_lost_reachable_ordered_pairs"] == 3.0
+
+    assert main([
+        "benchmark", "--db", str(database), "--drop-rate", "0", "--drop-rate", "1",
+        "--runs", "3", "--seed", "7",
+    ]) == 0
+    benchmark = json.loads(capsys.readouterr().out)
+    assert benchmark["experiment_class"] == "simulated_missingness_sweep"
+    assert benchmark["results"][0]["mean_simulated_reachable_ordered_pairs"] == 3.0
+    assert benchmark["results"][1]["mean_simulated_reachable_ordered_pairs"] == 0.0

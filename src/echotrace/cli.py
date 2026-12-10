@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 from itertools import chain
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Sequence
 
 from .analysis import (
     analyze_heartbeat_coverage,
+    benchmark_missingness_sweep,
     build_provenance_graph,
     estimate_rate_deficit,
     simulate_missingness_sensitivity,
@@ -39,6 +41,15 @@ def _parser() -> argparse.ArgumentParser:
     checkpoint.add_argument("--db", required=True)
     checkpoint.add_argument("--output", required=True)
     checkpoint.add_argument("--force", action="store_true", help="replace an existing checkpoint file")
+
+    export = sub.add_parser("export", help="export normalized events as re-ingestable JSON Lines")
+    export.add_argument("--db", required=True)
+    export.add_argument("--output", required=True)
+    export.add_argument("--source")
+    export.add_argument("--event-type")
+    export.add_argument("--since", help="inclusive event-time lower bound")
+    export.add_argument("--until", help="exclusive event-time upper bound")
+    export.add_argument("--force", action="store_true", help="replace an existing export file")
 
     stats = sub.add_parser("stats", help="show ledger record count")
     stats.add_argument("--db", required=True)
@@ -86,6 +97,16 @@ def _parser() -> argparse.ArgumentParser:
     counterfactual.add_argument("--event-type", action="append", help="restrict simulation to an event type; repeatable")
     counterfactual.add_argument("--since", help="inclusive event-time lower bound")
     counterfactual.add_argument("--until", help="exclusive event-time upper bound")
+
+    benchmark = sub.add_parser("benchmark", help="sweep multiple simulated dropout rates")
+    benchmark.add_argument("--db", required=True)
+    benchmark.add_argument("--drop-rate", action="append", type=float, required=True, help="dropout rate; repeat up to 21 values")
+    benchmark.add_argument("--runs", type=int, default=100)
+    benchmark.add_argument("--seed", type=int, default=42)
+    benchmark.add_argument("--source", action="append", help="restrict to a source; repeatable")
+    benchmark.add_argument("--event-type", action="append", help="restrict to an event type; repeatable")
+    benchmark.add_argument("--since", help="inclusive event-time lower bound")
+    benchmark.add_argument("--until", help="exclusive event-time upper bound")
     return parser
 
 
@@ -120,6 +141,74 @@ def _write_checkpoint(path: Path, checkpoint: LedgerCheckpoint, force: bool) -> 
                 os.unlink(temporary_path)
             except FileNotFoundError:
                 pass
+
+
+def _write_event_export(
+    ledger: EvidenceLedger,
+    path: Path,
+    *,
+    force: bool,
+    source: str | None = None,
+    event_type: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+) -> dict[str, object]:
+    """Write normalized event JSONL atomically and return an output digest."""
+    path = path.expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    count = 0
+    first_sequence: int | None = None
+    last_sequence: int | None = None
+    temporary_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as stream:
+            temporary_path = stream.name
+            for record in ledger.iter_events(
+                source=source,
+                event_type=event_type,
+                after=since,
+                before=until,
+            ):
+                event_line = json.dumps(
+                    record["event"], sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+                )
+                encoded = (event_line + "\n").encode("utf-8")
+                stream.write(encoded)
+                digest.update(encoded)
+                count += 1
+                sequence = int(record["sequence"])
+                if first_sequence is None:
+                    first_sequence = sequence
+                last_sequence = sequence
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        if force:
+            os.replace(temporary_path, path)
+            temporary_path = None
+        else:
+            # Linking a same-directory temporary file publishes it atomically
+            # without replacing an existing export.
+            os.link(temporary_path, path)
+            os.unlink(temporary_path)
+            temporary_path = None
+    finally:
+        if temporary_path is not None:
+            try:
+                os.unlink(temporary_path)
+            except FileNotFoundError:
+                pass
+
+    return {
+        "output": str(path),
+        "exported_records": count,
+        "sha256": digest.hexdigest(),
+        "first_sequence": first_sequence,
+        "last_sequence": last_sequence,
+    }
 
 
 def _load_checkpoint(path: str) -> LedgerCheckpoint:
@@ -200,6 +289,33 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"could not write checkpoint: {exc}", file=sys.stderr)
             return 2
         print(_json_line({"checkpoint": str(Path(args.output).expanduser()), **checkpoint.to_dict()}))
+        return 0
+
+    if args.command == "export":
+        if args.db != ":memory:" and Path(args.db).expanduser().resolve() == Path(args.output).expanduser().resolve():
+            print("export output must not overwrite the ledger database", file=sys.stderr)
+            return 2
+        result = ledger.verify()
+        if not result.valid:
+            print(f"ledger verification failed: {result.error}", file=sys.stderr)
+            return 1
+        if args.event_type is not None and not args.event_type.strip():
+            print("--event-type must be non-empty", file=sys.stderr)
+            return 2
+        try:
+            metadata = _write_event_export(
+                ledger,
+                Path(args.output),
+                force=args.force,
+                source=args.source,
+                event_type=args.event_type.strip().lower() if args.event_type is not None else None,
+                since=args.since,
+                until=args.until,
+            )
+        except (EventValidationError, LedgerError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            print(f"export failed: {exc}", file=sys.stderr)
+            return 2
+        print(_json_line({**metadata, "source_filter": args.source, "event_type_filter": args.event_type}))
         return 0
 
     if args.command == "query":
@@ -365,6 +481,41 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         output = {
             **summary.to_dict(),
+            "source_filter": None if sources is None else sorted(sources),
+            "event_type_filter": None if event_types is None else sorted(event_types),
+            "time_window": {"since": args.since, "until": args.until},
+        }
+        print(_json_line(output))
+        return 0
+
+    if args.command == "benchmark":
+        result = ledger.verify()
+        if not result.valid:
+            print(f"ledger verification failed: {result.error}", file=sys.stderr)
+            return 1
+        try:
+            sources = None if args.source is None else {value.strip() for value in args.source}
+            if sources is not None and (not sources or "" in sources):
+                raise ValueError("each source filter must be non-empty")
+            event_types = None if args.event_type is None else {value.strip().lower() for value in args.event_type}
+            if event_types is not None and (not event_types or "" in event_types):
+                raise ValueError("each event-type filter must be non-empty")
+            selected = (
+                record for record in ledger.iter_events(after=args.since, before=args.until)
+                if (sources is None or record["event"]["source"] in sources)
+                and (event_types is None or record["event"]["event_type"] in event_types)
+            )
+            report = benchmark_missingness_sweep(
+                selected,
+                dropout_rates=args.drop_rate,
+                runs=args.runs,
+                seed=args.seed,
+            )
+        except (EventValidationError, LedgerError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            print(f"benchmark failed: {exc}", file=sys.stderr)
+            return 2
+        output = {
+            **report.to_dict(),
             "source_filter": None if sources is None else sorted(sources),
             "event_type_filter": None if event_types is None else sorted(event_types),
             "time_window": {"since": args.since, "until": args.until},

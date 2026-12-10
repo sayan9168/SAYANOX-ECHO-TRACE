@@ -1,3 +1,4 @@
+import hashlib
 import json
 from echotrace.cli import main
 
@@ -45,6 +46,48 @@ def test_checkpoint_cannot_overwrite_its_database(tmp_path, capsys):
     capsys.readouterr()
 
     assert main(["checkpoint", "--db", str(database), "--output", str(database), "--force"]) == 2
+    assert "must not overwrite" in capsys.readouterr().err
+    assert main(["verify", "--db", str(database)]) == 0
+    assert json.loads(capsys.readouterr().out)["valid"] is True
+
+
+def test_cli_export_is_reingestable_and_protects_existing_output(tmp_path, capsys):
+    input_path = tmp_path / "input.jsonl"
+    database = tmp_path / "source.db"
+    export_path = tmp_path / "export.jsonl"
+    restored_database = tmp_path / "restored.db"
+    events = [
+        {"event_id": "export-1", "timestamp": "2026-01-01T00:00:00Z", "source": "host-1", "subject": "proc:1", "object": "file:/tmp/a", "event_type": "file.write"},
+        {"event_id": "export-2", "timestamp": "2026-01-01T00:01:00Z", "source": "host-1", "subject": "proc:1", "object": "file:/tmp/b", "event_type": "file.read"},
+    ]
+    input_path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+    assert main(["ingest", "--db", str(database), "--input", str(input_path)]) == 0
+    capsys.readouterr()
+
+    assert main(["export", "--db", str(database), "--output", str(export_path)]) == 0
+    metadata = json.loads(capsys.readouterr().out)
+    exported_bytes = export_path.read_bytes()
+    assert metadata["exported_records"] == 2
+    assert metadata["sha256"] == hashlib.sha256(exported_bytes).hexdigest()
+    assert [json.loads(line)["event_id"] for line in exported_bytes.decode().splitlines()] == ["export-1", "export-2"]
+
+    assert main(["export", "--db", str(database), "--output", str(export_path)]) == 2
+    assert "File exists" in capsys.readouterr().err
+    assert export_path.read_bytes() == exported_bytes
+
+    assert main(["ingest", "--db", str(restored_database), "--input", str(export_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["inserted"] == 2
+    assert main(["verify", "--db", str(restored_database)]) == 0
+    assert json.loads(capsys.readouterr().out)["valid"] is True
+
+    assert main([
+        "export", "--db", str(database), "--output", str(export_path), "--force",
+        "--source", "host-1", "--event-type", "FILE.READ",
+    ]) == 0
+    filtered_metadata = json.loads(capsys.readouterr().out)
+    assert filtered_metadata["exported_records"] == 1
+    assert json.loads(export_path.read_text(encoding="utf-8"))["event_id"] == "export-2"
+    assert main(["export", "--db", str(database), "--output", str(database), "--force"]) == 2
     assert "must not overwrite" in capsys.readouterr().err
     assert main(["verify", "--db", str(database)]) == 0
     assert json.loads(capsys.readouterr().out)["valid"] is True
