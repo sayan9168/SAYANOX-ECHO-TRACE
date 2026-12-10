@@ -92,6 +92,88 @@ def test_overlapping_baseline_windows_are_rejected():
         )
 
 
+def test_bootstrap_intervals_are_seeded_descriptive_and_cover_baseline_variability():
+    events = []
+    events.extend(hourly_events("host-1", "file.write", "2026-01-01T00:00:00Z", 10, 1))
+    events.extend(hourly_events("host-1", "file.write", "2026-01-01T01:00:00Z", 40, 2))
+    events.extend(hourly_events("host-1", "file.write", "2026-01-01T03:00:00Z", 20, 2))
+    options = {
+        "expected_sources": ["host-1"],
+        "event_types": ["file.write"],
+        "baseline_windows": [
+            ("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"),
+            ("2026-01-01T01:00:00Z", "2026-01-01T03:00:00Z"),
+        ],
+        "analysis_window": ("2026-01-01T03:00:00Z", "2026-01-01T05:00:00Z"),
+        "bootstrap_runs": 500,
+        "seed": 17,
+    }
+    first = estimate_rate_deficit(events, **options)[0]
+    second = estimate_rate_deficit(events, **options)[0]
+
+    assert first == second
+    assert first.bootstrap_runs == 500
+    assert first.baseline_rate_bootstrap_interval is not None
+    lower_rate, upper_rate = first.baseline_rate_bootstrap_interval
+    assert 10.0 <= lower_rate <= 15.0 <= upper_rate <= 20.0
+    assert first.expected_count_bootstrap_interval == (lower_rate * 2, upper_rate * 2)
+    assert first.deficit_count_bootstrap_interval is not None
+    assert "not a confidence or prediction interval" in first.uncertainty_note
+
+
+def test_bootstrap_disabled_or_single_window_reports_no_interval():
+    events = hourly_events("host-1", "file.write", "2026-01-01T00:00:00Z", 5)
+    shared = {
+        "events": events,
+        "expected_sources": ["host-1"],
+        "event_types": ["file.write"],
+        "analysis_window": ("2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"),
+    }
+    one_window = estimate_rate_deficit(
+        shared["events"],
+        expected_sources=shared["expected_sources"],
+        event_types=shared["event_types"],
+        analysis_window=shared["analysis_window"],
+        baseline_windows=[("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z")],
+    )[0]
+    assert one_window.bootstrap_runs == 0
+    assert one_window.baseline_rate_bootstrap_interval is None
+    disabled = estimate_rate_deficit(
+        shared["events"],
+        expected_sources=shared["expected_sources"],
+        event_types=shared["event_types"],
+        analysis_window=shared["analysis_window"],
+        baseline_windows=[
+            ("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"),
+            ("2026-01-01T02:00:00Z", "2026-01-01T03:00:00Z"),
+        ],
+        bootstrap_runs=0,
+    )[0]
+    assert disabled.baseline_rate_bootstrap_interval is None
+    assert "disabled" in disabled.uncertainty_note
+
+
+def test_invalid_bootstrap_configuration_is_rejected():
+    with pytest.raises(ValueError, match="bootstrap_runs"):
+        estimate_rate_deficit(
+            [],
+            expected_sources=["host-1"],
+            event_types=["file.write"],
+            baseline_windows=[("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z")],
+            analysis_window=("2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"),
+            bootstrap_runs=-1,
+        )
+    with pytest.raises(ValueError, match="seed must"):
+        estimate_rate_deficit(
+            [],
+            expected_sources=["host-1"],
+            event_types=["file.write"],
+            baseline_windows=[("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z")],
+            analysis_window=("2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"),
+            seed=True,
+        )
+
+
 def test_baseline_must_not_overlap_analysis_window():
     with pytest.raises(ValueError, match="analysis_window must not overlap"):
         estimate_rate_deficit(

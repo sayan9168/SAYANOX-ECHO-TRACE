@@ -19,6 +19,8 @@ cli.py ──► ingestion.py ──► normalization.py ──► models.py
                                               │
                                               ▼
                                  analysis/coverage.py
+
+External probability/label CSV ──► cli.py ──► analysis/calibration.py
 ```
 
 - `models.py` defines `SecurityEvent`, timestamp rules, JSON-value validation, and deterministic event serialization.
@@ -26,11 +28,12 @@ cli.py ──► ingestion.py ──► normalization.py ──► models.py
 - `ingestion.py` is the small service boundary between normalized input and durable storage.
 - `ledger.py` stores canonical event JSON, event digests, previous hashes, chain hashes, sequence numbers, and ingestion timestamps in SQLite. It exposes append, iteration/filtering, integrity verification, and checkpoint operations.
 - `analysis/coverage.py` computes explicit heartbeat-slot coverage using an operator-supplied expected source set, event type, window, and interval. It is deterministic and does not create or infer events.
-- `analysis/deficit.py` compares target event volume with median per-hour rates from user-selected, non-overlapping baseline windows. A zero baseline median is reported as not estimable.
+- `analysis/deficit.py` compares target event volume with median per-hour rates from user-selected, non-overlapping baseline windows. An optional seeded bootstrap resamples these per-window rates and reports descriptive percentiles; a zero baseline median is reported as not estimable.
+- `analysis/calibration.py` evaluates caller-supplied binary probability/label pairs with Brier score, clipped log loss, equal-width reliability bins, ECE, and MCE. It does not fit or transform a predictor.
 - `analysis/provenance.py` creates observed subject-to-object edges, retains event IDs/sequences, and can return a bounded shortest connectivity path. Multi-edge paths are labelled inferred and are not causal findings.
 - `analysis/counterfactual.py` uses a seeded random generator to synthetically drop event edges and measure directed reachable-pair sensitivity. It does not mutate the ledger or synthesize replacement observations.
 - `analysis/benchmark.py` performs a bounded multi-rate dropout sweep with common random draws per run and empirical outcome percentiles. Those percentiles describe simulation results, not confidence intervals.
-- `cli.py` exposes JSONL ingestion/export, verification, checkpointing, querying, basic record counts, coverage and baseline-relative analysis, provenance summaries, and synthetic missingness experiments.
+- `cli.py` exposes JSONL ingestion/export, verification, checkpointing, querying, basic record counts, coverage and baseline-relative analysis, provenance summaries, synthetic missingness experiments, and standalone CSV evaluation of externally supplied predictions.
 
 ## Ledger record and chain
 
@@ -69,6 +72,14 @@ The `deficit` command counts explicit source/event-type pairs in the target wind
 
 This is an exploratory volume-deviation calculation. It does not account for seasonality, workload covariates, baseline quality, or statistical calibration. It is not a count of known-lost records; the result may be wrong if historical windows are not representative. A zero median baseline rate is reported as not estimable.
 
+By default, a seeded bootstrap draws per-window hourly baseline rates with replacement, with each resample the same size as the supplied baseline set. It computes the empirical 5th/95th percentiles of the resampled median, using linear interpolation, then scales these endpoints to the target volume and non-negative deficit. These summaries depend entirely on the selected windows and are provided as descriptive sensitivity analysis. Each window is treated as one equally weighted resampling unit; unequal window durations, count-level sampling noise, workload changes, and temporal dependence are not modeled. They are not confidence or prediction intervals, do not establish coverage, and can be unstable with few windows. `--bootstrap-runs 0` disables them.
+
+## Supplied-prediction calibration metrics
+
+The standalone `calibration` command reads CSV rows with finite probabilities in `[0, 1]` and binary labels in `{0, 1}`. It computes the mean Brier score, binary log loss (clipped at `1e-15` for finite results), equal-width reliability bins, sample-weighted expected calibration error (ECE), and maximum calibration error (MCE). Bins are half-open except for the final bin, which includes 1; empty bins have null statistics.
+
+This code evaluates only predictions and labels supplied by the caller. It does not load a model, fit a calibration transform, create threat probabilities, or train on the input. ECE/MCE depend on bin count and sample composition, and the CLI does not supply inferential uncertainty or validate generalization. It is therefore a reporting utility, not evidence that ECHO-TRACE predictions are calibrated or effective.
+
 ## Provenance graph and synthetic missingness
 
 Each valid event contributes one directed edge from `subject` to `object`, with its sequence, event ID, event type, and timestamp retained. A path joins multiple observed edges and is explicitly classified as inferred connectivity. The current graph does not enforce temporal ordering, infer causality, type entities, or identify attacks.
@@ -79,8 +90,8 @@ The `benchmark` command sweeps up to 21 unique dropout rates, reusing a random d
 
 ## Trust boundaries and persistence
 
-Input JSON and checkpoint files are untrusted. Normalization validates the event schema before append; checkpoint loading validates its version and fields. The system runs locally and makes no network requests. The database and checkpoint storage inherit the host's filesystem and SQLite security properties.
+Input JSON, checkpoint files, and calibration CSVs are untrusted. Normalization validates the event schema before append; checkpoint loading validates its version and fields; CSV evaluation validates row widths, probability bounds, and binary labels. The system runs locally and makes no network requests. The database and checkpoint storage inherit the host's filesystem and SQLite security properties.
 
 ## Future architecture (not implemented)
 
-Further research may add workload-conditioned telemetry baselines, time-constrained provenance reasoning, richer counterfactual scenario models, calibrated uncertainty reporting, and reproducible benchmark suites. Any extension must preserve the distinction between observed events, inferred relationships, and simulated hypotheses, and must be evaluated against appropriate baselines before performance claims are made.
+Further research may add workload-conditioned telemetry baselines, time-constrained provenance reasoning, richer counterfactual scenario models, model-calibrated and inferential uncertainty reporting, and reproducible benchmark suites. Any extension must preserve the distinction between observed events, inferred relationships, and simulated hypotheses, and must be evaluated against appropriate baselines before performance claims are made.

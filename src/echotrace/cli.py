@@ -2,27 +2,30 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
-from itertools import chain
+import csv
 import hashlib
 import json
 import os
-from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+from datetime import datetime
+from itertools import chain
+from pathlib import Path
 from typing import Sequence
 
 from .analysis import (
+    CalibrationMetrics,
     analyze_heartbeat_coverage,
     benchmark_missingness_sweep,
     build_provenance_graph,
     estimate_rate_deficit,
+    evaluate_binary_calibration,
     simulate_missingness_sensitivity,
 )
+from .ingestion import ingest_mapping
 from .ledger import EvidenceLedger, LedgerCheckpoint, LedgerError
 from .models import EventValidationError, parse_timestamp
-from .ingestion import ingest_mapping
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -80,6 +83,13 @@ def _parser() -> argparse.ArgumentParser:
     deficit.add_argument("--baseline-window", action="append", required=True, help="half-open START/END window; repeat for historical samples")
     deficit.add_argument("--start", required=True, help="inclusive analysis window start")
     deficit.add_argument("--end", required=True, help="exclusive analysis window end")
+    deficit.add_argument(
+        "--bootstrap-runs",
+        type=int,
+        default=1000,
+        help="resamples of baseline-window rates per estimate (0 disables)",
+    )
+    deficit.add_argument("--seed", type=int, default=42, help="deterministic bootstrap resampling seed")
 
     provenance = sub.add_parser("provenance", help="summarize observed subject/object relationships")
     provenance.add_argument("--db", required=True)
@@ -107,6 +117,14 @@ def _parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--event-type", action="append", help="restrict to an event type; repeatable")
     benchmark.add_argument("--since", help="inclusive event-time lower bound")
     benchmark.add_argument("--until", help="exclusive event-time upper bound")
+
+    calibration = sub.add_parser(
+        "calibration", help="evaluate supplied binary probabilities against CSV labels"
+    )
+    calibration.add_argument(
+        "--input", required=True, help="CSV containing probability and label columns"
+    )
+    calibration.add_argument("--bins", type=int, default=10, help="equal-width reliability bins, from 1 to 100")
     return parser
 
 
@@ -230,8 +248,53 @@ def _format_timestamp(value: datetime) -> str:
     return value.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
+def _evaluate_calibration_csv(path: Path, bin_count: int) -> CalibrationMetrics:
+    with path.expanduser().open("r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        if reader.fieldnames is None:
+            raise ValueError("calibration CSV requires a header row")
+        if len(reader.fieldnames) != len(set(reader.fieldnames)):
+            raise ValueError("calibration CSV headers must be unique")
+        missing = {"probability", "label"} - set(reader.fieldnames)
+        if missing:
+            raise ValueError(f"calibration CSV is missing column(s): {', '.join(sorted(missing))}")
+
+        def observations():
+            for row_number, row in enumerate(reader, 2):
+                if None in row:
+                    raise ValueError(f"CSV row {row_number} has more fields than the header")
+                if any(value is None for value in row.values()):
+                    raise ValueError(f"CSV row {row_number} has fewer fields than the header")
+                if all(not str(value).strip() for value in row.values()):
+                    continue
+                probability_text = row.get("probability")
+                label_text = row.get("label")
+                if probability_text is None or not probability_text.strip():
+                    raise ValueError(f"CSV row {row_number}: probability is required")
+                if label_text is None or not label_text.strip():
+                    raise ValueError(f"CSV row {row_number}: label is required")
+                try:
+                    probability = float(probability_text)
+                    label = int(label_text)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"CSV row {row_number}: probability must be numeric and label must be 0 or 1"
+                    ) from exc
+                yield probability, label
+
+        return evaluate_binary_calibration(observations(), bin_count=bin_count)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "calibration":
+        try:
+            report = _evaluate_calibration_csv(Path(args.input), args.bins)
+        except (OSError, csv.Error, ValueError) as exc:
+            print(f"calibration evaluation failed: {exc}", file=sys.stderr)
+            return 2
+        print(_json_line(report.to_dict()))
+        return 0
     try:
         ledger = EvidenceLedger(args.db)
     except (OSError, sqlite3.Error, RuntimeError) as exc:
@@ -410,6 +473,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 event_types=args.event_type,
                 baseline_windows=baseline_windows,
                 analysis_window=(target_start, target_end),
+                bootstrap_runs=args.bootstrap_runs,
+                seed=args.seed,
             )
         except (EventValidationError, LedgerError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             print(f"deficit analysis failed: {exc}", file=sys.stderr)
@@ -421,8 +486,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for start, end in parsed_baselines
             ],
             "method": "median of operator-selected per-hour baseline rates, scaled to the analysis window",
+            "bootstrap": {
+                "runs": args.bootstrap_runs,
+                "seed": args.seed,
+                "percentiles": [5, 95],
+                "resampling_unit": "per-window hourly baseline rates sampled with replacement",
+                "resample_size": "number of baseline windows for each source/event-type estimate",
+                "percentile_method": "linear interpolation of sorted bootstrap estimates",
+            },
             "estimates": [estimate.to_dict() for estimate in estimates],
-            "warning": "This baseline-relative volume comparison is not a calibrated estimator and does not prove that events were lost.",
+            "warning": (
+                "This baseline-relative volume comparison is not calibrated and does not prove events were lost. "
+                "Bootstrap percentiles are descriptive sensitivity intervals, not confidence or prediction intervals."
+            ),
         }
         print(_json_line(output))
         return 0

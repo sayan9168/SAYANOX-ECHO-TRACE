@@ -4,7 +4,7 @@
 
 An experimental, software-only cybersecurity research system for normalized event ingestion, tamper-evident evidence storage, explicit telemetry schedule-coverage analysis, provenance-oriented investigation, and uncertainty-aware reasoning.
 
-> **Research status:** Early prototype. This release provides a normalized event model, an append-only hash-chained SQLite ledger, portable checkpoints, filtered queries, re-ingestable JSONL export, heartbeat coverage, baseline-relative event-volume estimates, observed-event provenance graphs, synthetic missingness analysis, and a reproducible dropout-rate sweep. These are explainable research utilities—not a validated intrusion detector, causal reconstruction engine, calibrated EDE, or proof that security events were lost. UAAR and scientifically validated conclusions remain future work.
+> **Research status:** Early prototype. This release provides a normalized event model, an append-only hash-chained SQLite ledger, portable checkpoints, filtered queries, re-ingestable JSONL export, heartbeat coverage, baseline-relative event-volume estimates with descriptive resampling summaries, observed-event provenance graphs, synthetic missingness analysis, a reproducible dropout-rate sweep, and evaluation metrics for user-supplied binary probabilities and labels. These are explainable research utilities—not a validated intrusion detector, causal reconstruction engine, calibrated EDE or predictor, or proof that security events were lost. The calibration evaluator does not fit or transform predictions; bootstrap percentiles are sensitivity summaries, not confidence or prediction intervals. UAAR and scientifically validated conclusions remain future work.
 
 ## Research problem
 
@@ -21,7 +21,8 @@ ECHO-TRACE investigates how evidence quality and uncertainty can be represented 
 - Portable SHA-256 checkpoints for anchoring a verified ledger prefix outside the database.
 - JSONL queries with exact source, entity, event-type, time-range, and pagination filters; re-ingestable event export includes a SHA-256 file digest.
 - Explicit heartbeat schedule coverage per operator-supplied source and time window, including missing-slot intervals.
-- Baseline-relative event-volume estimates using operator-selected historical windows and per-source/event-type rates.
+- Baseline-relative event-volume estimates using operator-selected historical windows and per-source/event-type rates, with seeded resampling sensitivity summaries over baseline-window rates.
+- CSV-based evaluation of externally supplied binary probabilities and labels using Brier score, clipped log loss, equal-width reliability bins, ECE, and MCE; no predictor is fitted or calibrated.
 - Provenance graph edges that retain observed event IDs, plus clearly labelled inferred connectivity paths.
 - Seeded synthetic event-drop simulations that measure directed graph reachability sensitivity without changing ledger data.
 - Repeatable multi-rate dropout sweeps with empirical outcome percentiles and paired random draws.
@@ -30,12 +31,12 @@ ECHO-TRACE investigates how evidence quality and uncertainty can be represented 
 ## Not implemented
 
 - Production endpoint monitoring, trusted sensor attestation, or kernel-level collection.
-- A calibrated/generalized evidence-deficit estimator or validated intrusion-detection model. The included median-rate comparison is an exploratory baseline, not a calibrated EDE.
+- A calibrated/generalized evidence-deficit estimator or validated intrusion-detection model. The median-rate comparison remains an exploratory baseline; its bootstrap percentiles are descriptive sensitivity summaries, not inferential uncertainty.
 - Causal provenance reasoning, attack-path detection, or counterfactual event reconstruction. The graph paths are connectivity-only; the missingness feature only deletes records in simulation.
 - Recovery of genuinely missing events or proof that a quiet source is unhealthy.
 - Automatic containment, blocking, remediation, or destructive response.
 - Externally signed checkpoints, protected key management, or remote checkpoint storage.
-- Ground-truth labelled datasets, calibrated evaluation, or validated benchmark results.
+- Bundled ground-truth labelled datasets, a fitted/calibrated predictor, or validated evaluation and benchmark results. The calibration command only evaluates user-supplied prediction/label pairs.
 - Demonstrated novelty, patentability, or superiority over existing systems.
 
 Counterfactual events, if later implemented, must be explicitly labelled as simulated hypotheses and never represented as observed facts.
@@ -124,6 +125,26 @@ echotrace deficit --db ./echotrace.db \
 
 The output reports baseline rates, expected volume, observed volume, and a non-negative estimated shortfall. A zero median baseline rate produces “not estimable,” not a fabricated zero-deficit conclusion. Baseline choice, workload shifts, seasonality, and sampling quality affect the result. This is a transparent rate comparison, not a calibrated statistical model or evidence that any particular events went missing.
 
+By default, the command also resamples the selected baseline-window hourly rates with replacement (`--bootstrap-runs 1000 --seed 42`) and reports empirical 5th/95th percentiles for the median rate and derived expected/deficit counts. Set `--bootstrap-runs 0` to disable resampling. Each resample contains the same number of rates as the selected baseline windows; percentile endpoints use linear interpolation. These are descriptive sensitivity summaries over operator-selected windows—not confidence or prediction intervals. Each window is treated as an equally weighted resampling unit, regardless of duration; the method does not model count-level sampling noise, dependence between windows, workload shifts, seasonality, or baseline representativeness. Intervals from very few windows are especially unstable.
+
+### Evaluate supplied probability predictions
+
+`calibration` evaluates already-produced binary probabilities against supplied binary labels in a CSV file. The required, case-sensitive columns are `probability` (a finite number from 0 to 1) and `label` (0 or 1); additional well-formed columns are ignored.
+
+```csv
+probability,label
+0.03,0
+0.82,1
+0.41,0
+0.76,1
+```
+
+```sh
+echotrace calibration --input ./predictions.csv --bins 10
+```
+
+The report contains the Brier score, binary log loss (probabilities clipped at `1e-15` for finite arithmetic), expected and maximum calibration error (ECE/MCE), and an equal-width reliability table. Bins use `[lower, upper)` boundaries, except that the last bin includes probability 1; empty-bin statistics are `null`. ECE/MCE depend on the chosen bin count and finite labeled sample. This command does not load, fit, train, or calibrate a predictor, estimate prediction uncertainty, or validate threat-detection quality. Use labels and predictions from an appropriately designed evaluation; a metric on user-provided rows is not evidence of generalization.
+
 ### Provenance graph
 
 Each event contributes a directed subject-to-object edge that retains its sequence and event ID. Request a summary, include edges, or find a bounded shortest connectivity path:
@@ -195,7 +216,7 @@ A local hash chain does **not** prove that all events were collected, that a sen
 3. Phase 2 — Evidence completeness: initial heartbeat coverage and median-rate deviation utilities implemented; calibrated/generalized EDE remains planned.
 4. Phase 3 — Provenance: observed-edge graph and connectivity paths implemented; temporal/causal reasoning remains planned.
 5. Phase 4 — Counterfactual analysis: seeded synthetic dropout sensitivity implemented; counterfactual event reconstruction remains planned.
-6. Phase 5 — Uncertainty calibration and reporting: planned.
+6. Phase 5 — Uncertainty and calibration reporting: descriptive resampling sensitivity summaries and metrics for externally supplied binary predictions are implemented; predictor calibration, inferential uncertainty, and validated EDE reporting remain planned.
 7. Phase 6 — Benchmarking and ablation studies: deterministic synthetic dropout-rate sweep implemented; external datasets, labelled baselines, and validated ablations remain planned.
 
 See `docs/` for architecture, threat model, and research materials; see `CHANGELOG.md` for release history.

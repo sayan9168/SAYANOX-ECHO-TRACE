@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — Descriptive uncertainty and calibration metrics
+
+- Added deterministic resampling sensitivity intervals for baseline-rate, expected-count, and estimated-deficit summaries.
+- Added a standalone CSV evaluator for caller-supplied binary predictions and labels, with Brier score, clipped log loss, reliability bins, ECE, and MCE.
+- Clarified that baseline bootstrap percentiles are not confidence/prediction intervals and that the calibration evaluator does not fit a model or validate ECHO-TRACE threat predictions.
+- Added unit, malformed-input, and CLI tests for uncertainty reporting and probability metrics.
+
 ## 0.4.0 — Reproducible experiments and export
 
 - Added re-ingestable normalized JSONL export with SHA-256 digest, record/sequence summary, atomic publishing, and overwrite protection.
