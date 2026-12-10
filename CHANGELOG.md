@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — Reproducible experiments and export
+
+- Added re-ingestable normalized JSONL export with SHA-256 digest, record/sequence summary, atomic publishing, and overwrite protection.
+- Added bounded multi-rate dropout benchmark sweeps with paired seeded random draws and empirical outcome percentiles.
+- Documented that simulation percentiles are descriptive, not confidence intervals or real-world loss estimates.
+- Added export and benchmark CLI/integration tests; retained all v0.3 analysis features.
+
 ## 0.3.0 — Evidence analysis and simulation foundations
 
 - Added a transparent baseline-rate event-volume deviation estimator over explicit, non-overlapping historical windows.

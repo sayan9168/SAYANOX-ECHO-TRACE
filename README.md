@@ -4,7 +4,7 @@
 
 An experimental, software-only cybersecurity research system for normalized event ingestion, tamper-evident evidence storage, explicit telemetry schedule-coverage analysis, provenance-oriented investigation, and uncertainty-aware reasoning.
 
-> **Research status:** Early prototype. This release provides a normalized event model, an append-only hash-chained SQLite ledger, portable checkpoints, filtered queries, heartbeat-slot coverage, a baseline-relative event-volume deficit estimate, an observed-event provenance graph, and reproducible synthetic-missingness sensitivity analysis. These are explainable research utilities—not a validated intrusion detector, causal reconstruction engine, calibrated EDE, or proof that security events were lost. UAAR and scientifically validated conclusions remain future work.
+> **Research status:** Early prototype. This release provides a normalized event model, an append-only hash-chained SQLite ledger, portable checkpoints, filtered queries, re-ingestable JSONL export, heartbeat coverage, baseline-relative event-volume estimates, observed-event provenance graphs, synthetic missingness analysis, and a reproducible dropout-rate sweep. These are explainable research utilities—not a validated intrusion detector, causal reconstruction engine, calibrated EDE, or proof that security events were lost. UAAR and scientifically validated conclusions remain future work.
 
 ## Research problem
 
@@ -19,11 +19,12 @@ ECHO-TRACE investigates how evidence quality and uncertainty can be represented 
 - Idempotent ingestion and detection of conflicting reuse of an event identifier.
 - Integrity verification, including record-to-event identifier consistency.
 - Portable SHA-256 checkpoints for anchoring a verified ledger prefix outside the database.
-- JSONL queries with exact source, entity, event-type, time-range, and pagination filters.
+- JSONL queries with exact source, entity, event-type, time-range, and pagination filters; re-ingestable event export includes a SHA-256 file digest.
 - Explicit heartbeat schedule coverage per operator-supplied source and time window, including missing-slot intervals.
 - Baseline-relative event-volume estimates using operator-selected historical windows and per-source/event-type rates.
 - Provenance graph edges that retain observed event IDs, plus clearly labelled inferred connectivity paths.
 - Seeded synthetic event-drop simulations that measure directed graph reachability sensitivity without changing ledger data.
+- Repeatable multi-rate dropout sweeps with empirical outcome percentiles and paired random draws.
 - Local-only CLI, standard-library runtime dependencies, and automated tests.
 
 ## Not implemented
@@ -34,6 +35,7 @@ ECHO-TRACE investigates how evidence quality and uncertainty can be represented 
 - Recovery of genuinely missing events or proof that a quiet source is unhealthy.
 - Automatic containment, blocking, remediation, or destructive response.
 - Externally signed checkpoints, protected key management, or remote checkpoint storage.
+- Ground-truth labelled datasets, calibrated evaluation, or validated benchmark results.
 - Demonstrated novelty, patentability, or superiority over existing systems.
 
 Counterfactual events, if later implemented, must be explicitly labelled as simulated hypotheses and never represented as observed facts.
@@ -84,6 +86,17 @@ echotrace query --db ./echotrace.db \
   --limit 100 --offset 0
 ```
 
+### Export normalized events
+
+`export` writes the normalized event objects—not ledger envelopes—as JSON Lines, so the file can be ingested into another local ledger. It reports the exported count and SHA-256 digest of the exact output bytes. Existing files are protected unless `--force` is supplied; source, event-type, and time filters are available.
+
+```sh
+echotrace export --db ./echotrace.db --output ./events-export.jsonl
+echotrace ingest --db ./restored.db --input ./events-export.jsonl
+```
+
+The export checksum identifies the output bytes but is not a signature or an independent trust anchor. Keep the file and any retained digest under appropriate access controls.
+
 ### Heartbeat schedule coverage
 
 Only run this report when the chosen event type represents a heartbeat with a known expected interval. Supply every source expected in the analysis window; a source with no matching records is included in the result. Windows are half-open (`[start, end)`), slots are aligned to `--start`, and a final partial slot counts as one slot.
@@ -132,6 +145,18 @@ echotrace counterfactual --db ./echotrace.db --drop-rate 0.2 --runs 100 --seed 4
 
 Optional source, event-type, and time filters narrow the simulated dataset. The result is marked `simulated_missingness`; it measures sensitivity under the selected synthetic dropout assumption, not a probability that records were actually lost and not an attack score. Repeating a run with the same ledger, filters, and seed produces the same result.
 
+### Dropout-rate benchmark sweep
+
+`benchmark` extends the single-rate simulation into a reproducible sweep. Repeat `--drop-rate` for each value; up to 21 unique rates between zero and one are accepted. The same random draw per event is reused across rates in each run to make comparisons less noisy. Results include mean, min/max, and empirical fifth/ninety-fifth percentile connectivity values.
+
+```sh
+echotrace benchmark --db ./echotrace.db \
+  --drop-rate 0 --drop-rate 0.1 --drop-rate 0.25 --drop-rate 0.5 --drop-rate 1 \
+  --runs 100 --seed 42
+```
+
+These percentiles describe the configured simulations; they are **not** confidence intervals, detection metrics, or estimates of real-world telemetry loss. No ground-truth attack labels are provided by this benchmark.
+
 ### External ledger checkpoints
 
 Create a checkpoint after verifying that the database is intact:
@@ -171,7 +196,7 @@ A local hash chain does **not** prove that all events were collected, that a sen
 4. Phase 3 — Provenance: observed-edge graph and connectivity paths implemented; temporal/causal reasoning remains planned.
 5. Phase 4 — Counterfactual analysis: seeded synthetic dropout sensitivity implemented; counterfactual event reconstruction remains planned.
 6. Phase 5 — Uncertainty calibration and reporting: planned.
-7. Phase 6 — Benchmarking and ablation studies: planned.
+7. Phase 6 — Benchmarking and ablation studies: deterministic synthetic dropout-rate sweep implemented; external datasets, labelled baselines, and validated ablations remain planned.
 
 See `docs/` for architecture, threat model, and research materials; see `CHANGELOG.md` for release history.
 

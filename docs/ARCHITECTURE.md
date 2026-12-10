@@ -29,7 +29,8 @@ cli.py ──► ingestion.py ──► normalization.py ──► models.py
 - `analysis/deficit.py` compares target event volume with median per-hour rates from user-selected, non-overlapping baseline windows. A zero baseline median is reported as not estimable.
 - `analysis/provenance.py` creates observed subject-to-object edges, retains event IDs/sequences, and can return a bounded shortest connectivity path. Multi-edge paths are labelled inferred and are not causal findings.
 - `analysis/counterfactual.py` uses a seeded random generator to synthetically drop event edges and measure directed reachable-pair sensitivity. It does not mutate the ledger or synthesize replacement observations.
-- `cli.py` exposes JSONL ingestion, verification, checkpointing, querying, basic record counts, coverage and baseline-relative analysis, provenance summaries, and synthetic missingness experiments.
+- `analysis/benchmark.py` performs a bounded multi-rate dropout sweep with common random draws per run and empirical outcome percentiles. Those percentiles describe simulation results, not confidence intervals.
+- `cli.py` exposes JSONL ingestion/export, verification, checkpointing, querying, basic record counts, coverage and baseline-relative analysis, provenance summaries, and synthetic missingness experiments.
 
 ## Ledger record and chain
 
@@ -54,6 +55,8 @@ The format is intentionally unsigned. To provide tamper evidence against a full 
 
 Ledger query filters use exact normalized field matches. `after`/CLI `--since` is inclusive; `before`/CLI `--until` is exclusive. Pagination is applied after filtering, and results are returned in append sequence order rather than event-time order. The prototype scans stored records; indexes for event fields and large-scale query optimization are future work.
 
+`export` emits only normalized event objects as JSONL, preserving event IDs for re-ingestion. It computes a SHA-256 digest over the exact newline-terminated output bytes and publishes through a temporary file. The digest is an integrity identifier for that export, not a signature or a separate anchor.
+
 ## Heartbeat coverage semantics
 
 For each explicitly expected source, the window is partitioned into fixed slots aligned to the supplied start time. The last partial slot counts as an expected slot. A slot is considered observed if at least one record of the requested event type for that source has a timestamp in the slot. The report includes observed events, covered/missing slot counts, and consecutive missing spans.
@@ -71,6 +74,8 @@ This is an exploratory volume-deviation calculation. It does not account for sea
 Each valid event contributes one directed edge from `subject` to `object`, with its sequence, event ID, event type, and timestamp retained. A path joins multiple observed edges and is explicitly classified as inferred connectivity. The current graph does not enforce temporal ordering, infer causality, type entities, or identify attacks.
 
 The `counterfactual` command models independent per-event dropout using a seeded pseudo-random generator. For each run, it calculates directed reachable ordered entity pairs after synthetic edge deletion while retaining the original node set. The report compares those results with the unthinned observed graph. These are controlled simulation outcomes, not facts about telemetry loss or recovered events.
+
+The `benchmark` command sweeps up to 21 unique dropout rates, reusing a random draw per event across rates within each run so masks are nested. It reports mean, extrema, and empirical fifth/ninety-fifth percentiles. These are descriptive simulation quantiles, not confidence intervals, and the command provides no labeled detection benchmark or ground-truth evaluation.
 
 ## Trust boundaries and persistence
 
