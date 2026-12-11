@@ -2,7 +2,7 @@
 
 ## Scope and security objective
 
-This model covers the local research prototype: normalized JSONL ingestion, SQLite ledger storage, hash-chain verification, portable checkpoints, record queries, heartbeat coverage, baseline-relative rate comparison with descriptive bootstrap summaries, observed-event provenance graphs, seeded synthetic-missingness experiments, and evaluation of caller-supplied probability/label CSVs. The objective is to preserve event provenance and make some classes of ledger modification detectable while avoiding unsupported conclusions from absent telemetry or overstatement of statistical evaluation outputs.
+This model covers the local research prototype: normalized JSONL ingestion, SQLite ledger storage, hash-chain verification, portable checkpoints, record queries, heartbeat coverage, baseline-relative rate comparison with descriptive bootstrap summaries and an explicitly experimental aggregation, observed-event provenance graphs with optional timestamp ordering, seeded synthetic experiments, evaluation of caller-supplied probability/label CSVs, and an opt-in loopback-only local advisory request. The objective is to preserve event provenance and make some classes of ledger modification detectable while avoiding unsupported conclusions from absent telemetry or overstatement of statistical evaluation outputs.
 
 It does not model a production sensor deployment or claim that the host, operating system, event sources, or operator are trustworthy.
 
@@ -21,8 +21,11 @@ It does not model a production sensor deployment or claim that the host, operati
 - Accidental use of an unsupported or malformed checkpoint.
 - Telemetry inactivity, delayed or missing heartbeat events, and an expected source that has no records during the analysis window.
 - Misinterpretation of low event volume against a selected historical baseline as proof that specific records are missing.
+- Misinterpretation of event-time to ledger-ingest timestamp differences as true sensor/network latency or a source-health diagnosis.
 - Misinterpretation of graph connectivity as causal/attack evidence, or of synthetic dropout results as real observed loss.
 - Malformed probability/label CSV input, or overinterpretation of binned calibration metrics and baseline resampling percentiles as validated performance or inferential intervals.
+- Prompt injection embedded in event fields or user questions, disclosure to an unintended hosted model, and overreliance on untrusted generated advice.
+- Overinterpretation of timestamp-ordered connectivity as causal reconstruction, or of a synthetic estimator experiment as external validation.
 
 ## Controls in this prototype
 
@@ -38,7 +41,11 @@ It does not model a production sensor deployment or claim that the host, operati
 - Provenance edges retain supporting event IDs; derived paths are labelled inferred connectivity. Synthetic missingness reports disclose the Bernoulli dropout assumption, seed, and simulated outcome class.
 - Ledger-backed analysis commands verify the ledger before processing records. The standalone calibration evaluator does not open a ledger and is explicitly limited to caller-supplied CSV values.
 - Event export is written through a temporary file, avoids overwriting by default, supports explicit replacement, and reports a SHA-256 digest of its exact bytes.
-- Dropout sweeps are seeded and bounded by run/rate limits; outputs identify themselves as simulations and describe empirical percentiles without calling them confidence intervals.
+- Dropout sweeps and the synthetic deficit experiment are seeded and bounded; outputs disclose simulated evidence class and do not call simulation quantiles confidence intervals. Optional target-only workload multipliers expose benign-shift bias but do not validate real-world behavior.
+- Experimental aggregate deficit totals remain unavailable if any selected stream is inestimable. This prevents partial aggregate sums from appearing complete, but does not calibrate the individual baseline estimates.
+- Lag analysis groups signed event-time-to-ledger-ingest deltas, retains negative values, and applies a record bound. It explicitly warns that clock skew, replay, batching, and other factors confound transport-latency interpretation.
+- Temporal provenance requires non-decreasing event times and optional half-open bounds, with a 100,000-state traversal ceiling; all multi-event paths remain inferred connectivity, not causal findings.
+- The advisory feature is explicit opt-in, has a fixed `127.0.0.1` destination, disables HTTP proxy discovery, refuses redirects, limits event count and payload size, and treats model output as untrusted. No remote provider option or automated execution/action exists.
 
 ## Assumptions
 
@@ -60,7 +67,7 @@ These are explicit assumptions, not controls proven by the software.
 - Baseline-rate deviations can be caused by benign workload changes, seasonality, configuration changes, or unrepresentative baseline selection. The estimate is not statistically calibrated and does not identify lost records.
 - Baseline bootstrap percentiles describe sensitivity to resampling the selected windows equally, regardless of duration. They do not model count-level sampling noise, time dependence, workload covariates, baseline selection, or unobserved variation and must not be interpreted as confidence or prediction intervals.
 - Calibration metrics are only as meaningful as the supplied predictions, labels, sampling design, and bin choice. ECE/MCE can change with binning and sample composition; no generalization, predictor calibration, or detection quality is established.
-- Provenance paths are graph connectivity only. They are not temporally constrained and do not establish causality, intent, or an attack path.
+- Provenance paths are graph connectivity only. Optional timestamp ordering constrains event order but does not establish causality, intent, or an attack path.
 - Synthetic event dropout explores sensitivity under the chosen independent random deletion model. It is not a model of any real adversary or of actual loss mechanisms. Sweep percentiles are not confidence intervals.
 - Export checksums identify bytes but do not authenticate exports. An attacker able to replace both an export and its recorded checksum can rewrite them together.
 - Event records may contain sensitive information. This prototype does not implement encryption at rest, role-based access control, retention management, or redaction.

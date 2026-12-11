@@ -21,6 +21,9 @@ cli.py ──► ingestion.py ──► normalization.py ──► models.py
                                  analysis/coverage.py
 
 External probability/label CSV ──► cli.py ──► analysis/calibration.py
+                                       │
+Explicit local advice ──► advisory.py ─┴─► loopback Ollama-compatible service
+Synthetic experiment ──► experiments.py ──► analysis/deficit.py
 ```
 
 - `models.py` defines `SecurityEvent`, timestamp rules, JSON-value validation, and deterministic event serialization.
@@ -33,7 +36,11 @@ External probability/label CSV ──► cli.py ──► analysis/calibration.p
 - `analysis/provenance.py` creates observed subject-to-object edges, retains event IDs/sequences, and can return a bounded shortest connectivity path. Multi-edge paths are labelled inferred and are not causal findings.
 - `analysis/counterfactual.py` uses a seeded random generator to synthetically drop event edges and measure directed reachable-pair sensitivity. It does not mutate the ledger or synthesize replacement observations.
 - `analysis/benchmark.py` performs a bounded multi-rate dropout sweep with common random draws per run and empirical outcome percentiles. Those percentiles describe simulation results, not confidence intervals.
-- `cli.py` exposes JSONL ingestion/export, verification, checkpointing, querying, basic record counts, coverage and baseline-relative analysis, provenance summaries, synthetic missingness experiments, and standalone CSV evaluation of externally supplied predictions.
+- `analysis/evidence_deficit.py` provides a bookkeeping aggregate over explicit per-stream rate-deficit outputs. It withholds totals if any requested stream is not estimable; the aggregate is not a calibrated/generalized EDE.
+- `analysis/telemetry_lag.py` summarizes the signed difference between event time and ledger ingestion time by source. It reports descriptive quantiles and negative-delta counts, not true sensor/network latency.
+- `experiments.py` runs a bounded synthetic experiment comparing the rate estimator with known simulator drop counts, with optional target-only workload multipliers to expose benign shift bias. It is not external validation.
+- `advisory.py` optionally calls an Ollama-compatible service at a fixed loopback URL with HTTP proxies disabled and redirects refused. The service is opt-in; records and model output remain untrusted, advisory content.
+- `cli.py` exposes JSONL ingestion/export, verification, checkpointing, querying, basic record counts, coverage and baseline-relative analysis, temporal and unconstrained connectivity paths with optional inter-edge gap limits, event-to-ingest lag summaries, synthetic experiments, local advisory requests, and standalone CSV evaluation of externally supplied predictions.
 
 ## Ledger record and chain
 
@@ -74,6 +81,10 @@ This is an exploratory volume-deviation calculation. It does not account for sea
 
 By default, a seeded bootstrap draws per-window hourly baseline rates with replacement, with each resample the same size as the supplied baseline set. It computes the empirical 5th/95th percentiles of the resampled median, using linear interpolation, then scales these endpoints to the target volume and non-negative deficit. These summaries depend entirely on the selected windows and are provided as descriptive sensitivity analysis. Each window is treated as one equally weighted resampling unit; unequal window durations, count-level sampling noise, workload changes, and temporal dependence are not modeled. They are not confidence or prediction intervals, do not establish coverage, and can be unstable with few windows. `--bootstrap-runs 0` disables them.
 
+## Experimental evidence-deficit aggregation
+
+The `deficit` output optionally summarizes the already-computed per-source/event-type results by summing expected counts, observed counts, and non-negative estimated shortfalls. It emits a deficit fraction only when every requested stream has a positive baseline estimate; otherwise aggregate expected and shortfall values are null to avoid silently omitting a stream. This is an aggregation of the selected windows and categories, not a generalized or calibrated estimator, probability, confidence statement, or proof of telemetry loss.
+
 ## Supplied-prediction calibration metrics
 
 The standalone `calibration` command reads CSV rows with finite probabilities in `[0, 1]` and binary labels in `{0, 1}`. It computes the mean Brier score, binary log loss (clipped at `1e-15` for finite results), equal-width reliability bins, sample-weighted expected calibration error (ECE), and maximum calibration error (MCE). Bins are half-open except for the final bin, which includes 1; empty bins have null statistics.
@@ -82,15 +93,19 @@ This code evaluates only predictions and labels supplied by the caller. It does 
 
 ## Provenance graph and synthetic missingness
 
-Each valid event contributes one directed edge from `subject` to `object`, with its sequence, event ID, event type, and timestamp retained. A path joins multiple observed edges and is explicitly classified as inferred connectivity. The current graph does not enforce temporal ordering, infer causality, type entities, or identify attacks.
+Each valid event contributes one directed edge from `subject` to `object`, with its sequence, event ID, event type, and timestamp retained. A path joins multiple observed edges and is explicitly classified as inferred connectivity. The default path does not enforce temporal ordering. An optional temporal path requires non-decreasing timestamps, supports half-open time bounds, and can cap adjacent event-time gaps; it still does not infer causality, type entities, or identify attacks. The traversal stops with an explicit error after 100,000 explored states to cap worst-case branching. The CLI exposes this using `--temporal-order`.
 
 The `counterfactual` command models independent per-event dropout using a seeded pseudo-random generator. For each run, it calculates directed reachable ordered entity pairs after synthetic edge deletion while retaining the original node set. The report compares those results with the unthinned observed graph. These are controlled simulation outcomes, not facts about telemetry loss or recovered events.
 
 The `benchmark` command sweeps up to 21 unique dropout rates, reusing a random draw per event across rates within each run so masks are nested. It reports mean, extrema, and empirical fifth/ninety-fifth percentiles. These are descriptive simulation quantiles, not confidence intervals, and the command provides no labeled detection benchmark or ground-truth evaluation.
 
+## Event-time to ledger-ingest lag
+
+The `lag` command compares each normalized event's timestamp with the ledger's `ingested_at` timestamp and groups signed deltas by source. Exact linear-interpolated quantiles are computed over at most the CLI-selected bounded record set. Negative deltas are retained rather than silently clamped. These values can reflect source clock skew, historical replay, batching, or actual delay; they do not isolate sensor/network transport latency and are not a source-health verdict.
+
 ## Trust boundaries and persistence
 
-Input JSON, checkpoint files, and calibration CSVs are untrusted. Normalization validates the event schema before append; checkpoint loading validates its version and fields; CSV evaluation validates row widths, probability bounds, and binary labels. The system runs locally and makes no network requests. The database and checkpoint storage inherit the host's filesystem and SQLite security properties.
+Input JSON, checkpoint files, calibration CSVs, and model responses are untrusted. Normalization validates the event schema before append; checkpoint loading validates its version and fields; CSV evaluation validates row widths, probability bounds, and binary labels. Core ledger and analysis commands make no network requests. Only the explicit `advise` command opens an HTTP connection, pinned to loopback `127.0.0.1:11434`, with environment proxies disabled and redirects refused; this is still a trust boundary with the local model service. The database and checkpoint storage inherit the host's filesystem and SQLite security properties.
 
 ## Future architecture (not implemented)
 

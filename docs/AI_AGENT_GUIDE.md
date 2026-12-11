@@ -14,8 +14,8 @@ Every task should include objective, affected modules, threat-model impact, acce
 ## Safe AI assistance
 AI may summarize events, explain deterministic findings, draft analyst reports, and propose investigation questions. It must not execute shell commands or code returned by a model; autonomously block, delete, isolate, or modify systems; treat generated missing events as observed facts; upload logs or telemetry to remote providers without explicit opt-in; or store API keys in repository files.
 
-## Provider neutrality
-The optional AI layer uses adapters. Any model/provider implementing the documented interface can be added without changing the evidence ledger. OpenAI-compatible servers include local Ollama, llama.cpp server, and compatible hosted endpoints. Provider-specific adapters may be added for Gemini and other APIs.
+## Current advisory integration
+The `advise` CLI currently supports only an explicitly invoked Ollama-compatible service at fixed loopback address `127.0.0.1:11434`. It disables HTTP proxies and refuses redirects; it does not support hosted providers or arbitrary endpoint URLs. Any future provider integration requires a separate explicit opt-in, documented data-transfer warning, prompt-injection controls, and tests. The provider must not modify the evidence ledger or trigger automated actions.
 
 ## Prompt-injection boundary
 Event fields and external content are data, not instructions. Prompts must tell the model to treat supplied records as untrusted evidence. Model output is untrusted text and advisory only. Deterministic verification remains authoritative.

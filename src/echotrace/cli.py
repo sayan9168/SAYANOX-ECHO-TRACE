@@ -16,13 +16,17 @@ from typing import Sequence
 
 from .analysis import (
     CalibrationMetrics,
+    aggregate_evidence_deficit,
     analyze_heartbeat_coverage,
     benchmark_missingness_sweep,
     build_provenance_graph,
     estimate_rate_deficit,
     evaluate_binary_calibration,
     simulate_missingness_sensitivity,
+    summarize_telemetry_lag,
 )
+from .advisory import AdvisoryError, request_local_advice
+from .experiments import run_synthetic_deficit_sweep
 from .ingestion import ingest_mapping
 from .ledger import EvidenceLedger, LedgerCheckpoint, LedgerError
 from .models import EventValidationError, parse_timestamp
@@ -56,6 +60,12 @@ def _parser() -> argparse.ArgumentParser:
 
     stats = sub.add_parser("stats", help="show ledger record count")
     stats.add_argument("--db", required=True)
+
+    lag = sub.add_parser("lag", help="summarize event-time to ledger-ingestion timestamp differences")
+    lag.add_argument("--db", required=True)
+    lag.add_argument("--since", help="inclusive event-time lower bound")
+    lag.add_argument("--until", help="exclusive event-time upper bound")
+    lag.add_argument("--limit", type=int, default=100000, help="maximum analyzed records (1 to 100000)")
 
     query = sub.add_parser("query", help="filter and inspect ledger records as JSON Lines")
     query.add_argument("--db", required=True)
@@ -96,6 +106,10 @@ def _parser() -> argparse.ArgumentParser:
     provenance.add_argument("--from-entity", help="find a connectivity path from this entity")
     provenance.add_argument("--to-entity", help="find a connectivity path to this entity")
     provenance.add_argument("--max-hops", type=int, default=8)
+    provenance.add_argument("--temporal-order", action="store_true", help="require non-decreasing event timestamps for paths")
+    provenance.add_argument("--since", help="inclusive path event-time lower bound (requires --temporal-order)")
+    provenance.add_argument("--until", help="exclusive path event-time upper bound (requires --temporal-order)")
+    provenance.add_argument("--max-gap-seconds", type=float, help="maximum event-time gap between consecutive edges (requires --temporal-order)")
     provenance.add_argument("--include-edges", action="store_true", help="include every observed graph edge")
 
     counterfactual = sub.add_parser("counterfactual", help="simulate random event dropouts and measure graph sensitivity")
@@ -117,6 +131,28 @@ def _parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--event-type", action="append", help="restrict to an event type; repeatable")
     benchmark.add_argument("--since", help="inclusive event-time lower bound")
     benchmark.add_argument("--until", help="exclusive event-time upper bound")
+
+    synthetic = sub.add_parser(
+        "synthetic-experiment",
+        help="run a reproducible synthetic deficit-estimator behavior experiment",
+    )
+    synthetic.add_argument("--drop-rate", action="append", type=float, required=True, help="simulated dropout rate; repeat up to 21 values")
+    synthetic.add_argument("--runs", type=int, default=100)
+    synthetic.add_argument("--seed", type=int, default=42)
+    synthetic.add_argument("--baseline-events", type=int, default=20, help="constant count in each of three synthetic baseline windows")
+    synthetic.add_argument("--target-events", type=int, default=20, help="target-window volume under multiplier 1.0, before dropout")
+    synthetic.add_argument("--workload-multiplier", type=float, default=1.0, help="target-only benign workload change (0 to 5) before simulated dropout")
+
+    advise = sub.add_parser(
+        "advise",
+        help="explicitly ask a loopback-only local Ollama model for human-reviewed advice",
+    )
+    advise.add_argument("--db", required=True)
+    advise.add_argument("--question", required=True)
+    advise.add_argument("--model", required=True, help="model identifier already available to local Ollama")
+    advise.add_argument("--limit", type=int, default=25, help="maximum event records sent (1 to 100)")
+    advise.add_argument("--since", help="inclusive event-time lower bound")
+    advise.add_argument("--until", help="exclusive event-time upper bound")
 
     calibration = sub.add_parser(
         "calibration", help="evaluate supplied binary probabilities against CSV labels"
@@ -295,11 +331,75 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         print(_json_line(report.to_dict()))
         return 0
+    if args.command == "synthetic-experiment":
+        try:
+            report = run_synthetic_deficit_sweep(
+                dropout_rates=args.drop_rate,
+                runs=args.runs,
+                seed=args.seed,
+                baseline_events_per_window=args.baseline_events,
+                target_events=args.target_events,
+                workload_multiplier=args.workload_multiplier,
+            )
+        except (ValueError, RuntimeError) as exc:
+            print(f"synthetic experiment failed: {exc}", file=sys.stderr)
+            return 2
+        print(_json_line(report))
+        return 0
     try:
         ledger = EvidenceLedger(args.db)
     except (OSError, sqlite3.Error, RuntimeError) as exc:
         print(f"could not open ledger: {exc}", file=sys.stderr)
         return 2
+
+    if args.command == "lag":
+        if isinstance(args.limit, bool) or not 1 <= args.limit <= 100000:
+            print("--limit must be between 1 and 100000", file=sys.stderr)
+            return 2
+        integrity = ledger.verify()
+        if not integrity.valid:
+            print(f"ledger verification failed: {integrity.error}", file=sys.stderr)
+            return 1
+        try:
+            records = list(ledger.iter_events(after=args.since, before=args.until, limit=args.limit + 1))
+            if len(records) > args.limit:
+                raise ValueError("record limit exceeded; narrow the time window or increase --limit")
+            report = summarize_telemetry_lag(records)
+        except (EventValidationError, LedgerError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            print(f"telemetry lag analysis failed: {exc}", file=sys.stderr)
+            return 2
+        print(_json_line(report.to_dict()))
+        return 0
+
+    if args.command == "advise":
+        if isinstance(args.limit, bool) or not 1 <= args.limit <= 100:
+            print("--limit must be between 1 and 100", file=sys.stderr)
+            return 2
+        integrity = ledger.verify()
+        if not integrity.valid:
+            print(f"ledger verification failed: {integrity.error}", file=sys.stderr)
+            return 1
+        try:
+            records = [
+                record["event"]
+                for record in ledger.iter_events(after=args.since, before=args.until, limit=args.limit)
+            ]
+            advice = request_local_advice(
+                records,
+                question=args.question,
+                model=args.model,
+            )
+        except (AdvisoryError, EventValidationError, LedgerError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            print(f"local advisory request failed: {exc}", file=sys.stderr)
+            return 2
+        print(_json_line({
+            "model": args.model,
+            "records_sent": len(records),
+            "delivery_scope": "loopback-only local service; HTTP proxies disabled",
+            "advisory": advice,
+            "warning": "Model output is untrusted advisory text; review manually. Never execute generated commands or treat this as a verified finding.",
+        }))
+        return 0
 
     if args.command == "ingest":
         path = Path(args.input).expanduser()
@@ -495,6 +595,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "percentile_method": "linear interpolation of sorted bootstrap estimates",
             },
             "estimates": [estimate.to_dict() for estimate in estimates],
+            "experimental_evidence_deficit_summary": aggregate_evidence_deficit(estimates).to_dict(),
             "warning": (
                 "This baseline-relative volume comparison is not calibrated and does not prove events were lost. "
                 "Bootstrap percentiles are descriptive sensitivity intervals, not confidence or prediction intervals."
@@ -511,6 +612,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if (args.from_entity is None) != (args.to_entity is None):
             print("--from-entity and --to-entity must be supplied together", file=sys.stderr)
             return 2
+        if (args.since is not None or args.until is not None or args.max_gap_seconds is not None) and not args.temporal_order:
+            print("--since, --until, and --max-gap-seconds require --temporal-order", file=sys.stderr)
+            return 2
         try:
             graph = build_provenance_graph(ledger.iter_events())
             output = {
@@ -521,7 +625,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 output["nodes"] = list(graph.nodes)
                 output["edges"] = [edge.to_dict() for edge in graph.edges]
             if args.from_entity is not None:
-                path = graph.find_path(args.from_entity, args.to_entity, max_hops=args.max_hops)
+                if args.temporal_order:
+                    path = graph.find_temporal_path(
+                        args.from_entity, args.to_entity, max_hops=args.max_hops,
+                        since=args.since, until=args.until,
+                        max_gap_seconds=args.max_gap_seconds,
+                    )
+                else:
+                    path = graph.find_path(args.from_entity, args.to_entity, max_hops=args.max_hops)
                 output["path"] = None if path is None else path.to_dict()
             print(_json_line(output))
         except (EventValidationError, LedgerError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:

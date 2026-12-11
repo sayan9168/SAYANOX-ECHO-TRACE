@@ -63,13 +63,28 @@ def test_deficit_provenance_and_counterfactual_cli(tmp_path, capsys):
     assert "sampled with replacement" in deficit_report["bootstrap"]["resampling_unit"]
     assert deficit["bootstrap_runs"] == 200
     assert "not confidence or prediction intervals" in deficit_report["warning"]
+    assert deficit_report["experimental_evidence_deficit_summary"]["complete"] is True
+    assert deficit_report["experimental_evidence_deficit_summary"]["estimated_shortfall_count"] == 2.0
 
     assert main([
         "provenance", "--db", str(database), "--from-entity", "proc:1", "--to-entity", "net:example.test:443",
+        "--temporal-order",
     ]) == 0
     provenance = json.loads(capsys.readouterr().out)
     assert provenance["graph"]["edge_count"] == len(events)
     assert provenance["path"]["classification"] == "inferred_connectivity_path"
+
+    assert main([
+        "provenance", "--db", str(database), "--from-entity", "proc:1", "--to-entity", "net:example.test:443",
+        "--temporal-order", "--max-gap-seconds", "18000",
+    ]) == 0
+    bounded_provenance = json.loads(capsys.readouterr().out)
+    assert bounded_provenance["path"] is not None
+    assert bounded_provenance["path"]["max_allowed_gap_seconds"] == 18000.0
+    assert main([
+        "provenance", "--db", str(database), "--max-gap-seconds", "1",
+    ]) == 2
+    assert "require --temporal-order" in capsys.readouterr().err
 
     assert main([
         "counterfactual", "--db", str(database), "--drop-rate", "1", "--runs", "2", "--seed", "7",

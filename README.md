@@ -4,7 +4,7 @@
 
 An experimental, software-only cybersecurity research system for normalized event ingestion, tamper-evident evidence storage, explicit telemetry schedule-coverage analysis, provenance-oriented investigation, and uncertainty-aware reasoning.
 
-> **Research status:** Early prototype. This release provides a normalized event model, an append-only hash-chained SQLite ledger, portable checkpoints, filtered queries, re-ingestable JSONL export, heartbeat coverage, baseline-relative event-volume estimates with descriptive resampling summaries, observed-event provenance graphs, synthetic missingness analysis, a reproducible dropout-rate sweep, and evaluation metrics for user-supplied binary probabilities and labels. These are explainable research utilities—not a validated intrusion detector, causal reconstruction engine, calibrated EDE or predictor, or proof that security events were lost. The calibration evaluator does not fit or transform predictions; bootstrap percentiles are sensitivity summaries, not confidence or prediction intervals. UAAR and scientifically validated conclusions remain future work.
+> **Research status:** Early prototype. This release provides a normalized event model, an append-only hash-chained SQLite ledger, portable checkpoints, filtered queries, re-ingestable JSONL export, heartbeat coverage, baseline-relative event-volume estimates with descriptive resampling summaries, observed-event provenance graphs, synthetic missingness analysis, a reproducible dropout-rate sweep, evaluation metrics for user-supplied binary probabilities and labels, an experimental aggregate deficit summary, temporally ordered connectivity paths, a seeded synthetic estimator experiment, and an explicit loopback-only local advisory interface. These are explainable research utilities—not a validated intrusion detector, causal reconstruction engine, calibrated EDE or predictor, or proof that security events were lost. The calibration evaluator does not fit or transform predictions; bootstrap percentiles are sensitivity summaries, not confidence or prediction intervals. UAAR and scientifically validated conclusions remain future work.
 
 ## Research problem
 
@@ -26,12 +26,17 @@ ECHO-TRACE investigates how evidence quality and uncertainty can be represented 
 - Provenance graph edges that retain observed event IDs, plus clearly labelled inferred connectivity paths.
 - Seeded synthetic event-drop simulations that measure directed graph reachability sensitivity without changing ledger data.
 - Repeatable multi-rate dropout sweeps with empirical outcome percentiles and paired random draws.
+- An experimental aggregate evidence-deficit summary across explicitly selected source/event-type streams; incomplete totals remain null when any stream has a zero-rate baseline.
+- Temporal-order-constrained connectivity paths, half-open event-time bounds, and optional maximum inter-edge time gaps, without causal claims.
+- Per-source event-time-to-ledger-ingest lag summaries with percentile and future-timestamp statistics; these are clock-sensitive descriptive values, not transport latency.
+- A seeded synthetic constant-rate deficit experiment that compares estimated shortfall with known simulator drop counts; it is not external validation.
+- Explicit opt-in advisory requests to a loopback-only local Ollama-compatible service, with proxy use disabled, bounded event context, and output marked untrusted.
 - Local-only CLI, standard-library runtime dependencies, and automated tests.
 
 ## Not implemented
 
 - Production endpoint monitoring, trusted sensor attestation, or kernel-level collection.
-- A calibrated/generalized evidence-deficit estimator or validated intrusion-detection model. The median-rate comparison remains an exploratory baseline; its bootstrap percentiles are descriptive sensitivity summaries, not inferential uncertainty.
+- A calibrated/generalized evidence-deficit estimator or validated intrusion-detection model. The added aggregate is only a transparent sum of baseline-relative shortfalls; the median-rate comparison remains exploratory and its bootstrap percentiles are descriptive sensitivity summaries, not inferential uncertainty.
 - Causal provenance reasoning, attack-path detection, or counterfactual event reconstruction. The graph paths are connectivity-only; the missingness feature only deletes records in simulation.
 - Recovery of genuinely missing events or proof that a quiet source is unhealthy.
 - Automatic containment, blocking, remediation, or destructive response.
@@ -127,6 +132,10 @@ The output reports baseline rates, expected volume, observed volume, and a non-n
 
 By default, the command also resamples the selected baseline-window hourly rates with replacement (`--bootstrap-runs 1000 --seed 42`) and reports empirical 5th/95th percentiles for the median rate and derived expected/deficit counts. Set `--bootstrap-runs 0` to disable resampling. Each resample contains the same number of rates as the selected baseline windows; percentile endpoints use linear interpolation. These are descriptive sensitivity summaries over operator-selected windows—not confidence or prediction intervals. Each window is treated as an equally weighted resampling unit, regardless of duration; the method does not model count-level sampling noise, dependence between windows, workload shifts, seasonality, or baseline representativeness. Intervals from very few windows are especially unstable.
 
+#### Experimental aggregate summary
+
+The `deficit` report also contains `experimental_evidence_deficit_summary`: an unweighted total of the per-stream expected counts and non-negative shortfalls for the explicitly requested source/event-type pairs. It is emitted only when every requested stream has a positive baseline rate; if any stream is inestimable, aggregate expected/shortfall totals are `null` rather than presenting a partial sum as complete. The accompanying fraction is shortfall divided by expected count. This bookkeeping summary is not a generalized/calibrated EDE, an event-loss probability, or proof of missing records.
+
 ### Evaluate supplied probability predictions
 
 `calibration` evaluates already-produced binary probabilities against supplied binary labels in a CSV file. The required, case-sensitive columns are `probability` (a finite number from 0 to 1) and `label` (0 or 1); additional well-formed columns are ignored.
@@ -154,7 +163,24 @@ echotrace provenance --db ./echotrace.db --include-edges
 echotrace provenance --db ./echotrace.db --from-entity proc:42 --to-entity net:example.test:443 --max-hops 8
 ```
 
-The individual edges are copied from observed records. A multi-edge path is labelled as an inferred connectivity path: it does not establish chronology, causality, attack activity, or event completeness.
+The individual edges are copied from observed records. A multi-edge path is labelled as an inferred connectivity path: it does not establish chronology, causality, attack activity, or event completeness. Add `--temporal-order` to require non-decreasing event timestamps along a path; optional `--since`/`--until` bounds are half-open and only filter eligible edges. `--max-gap-seconds` can additionally bound each adjacent event-time gap. Temporal consistency does not establish causality.
+
+```sh
+echotrace provenance --db ./echotrace.db --from-entity proc:42 --to-entity net:example.test:443 \
+  --temporal-order --max-hops 8 --max-gap-seconds 300
+```
+
+The bounded-gap option only filters paths according to the chosen operator threshold; it does not establish that events are causally related.
+
+### Event timestamp to ledger-ingest lag
+
+`lag` reports `ingested_at - event.timestamp` in seconds, per source, including minimum, median, 95th percentile, maximum, and negative-delta counts. The report is bounded to 100,000 records by default; narrow the event-time window with `--since`/`--until` if needed.
+
+```sh
+echotrace lag --db ./echotrace.db --since 2026-01-01T00:00:00Z --until 2026-01-02T00:00:00Z
+```
+
+This measures only a difference between the event timestamp and this ledger's ingest timestamp. It is not sensor delivery/network latency; source clock skew, buffering, and historical replay may dominate the values. Negative deltas indicate the event timestamp is later than ledger ingestion, not necessarily a sensor fault.
 
 ### Synthetic missingness sensitivity
 
@@ -177,6 +203,27 @@ echotrace benchmark --db ./echotrace.db \
 ```
 
 These percentiles describe the configured simulations; they are **not** confidence intervals, detection metrics, or estimates of real-world telemetry loss. No ground-truth attack labels are provided by this benchmark.
+
+### Synthetic deficit experiment
+
+`synthetic-experiment` exercises the rate-deficit calculation on a deterministic simulator with three equal one-hour baseline windows. It reports mean known synthetic drops, estimated shortfall, signed error, and absolute error across repeated runs. `--workload-multiplier` changes target-window event volume before dropout, so a benign workload decrease can create an apparent shortfall and an increase can mask actual drops.
+
+```sh
+echotrace synthetic-experiment --drop-rate 0 --drop-rate 0.1 --drop-rate 0.5 --drop-rate 1 --runs 100 --seed 42
+echotrace synthetic-experiment --drop-rate 0 --workload-multiplier 0.5 --runs 100 --seed 42
+```
+
+At the default workload multiplier, if `--target-events` equals `--baseline-events`, the simulator matches the simple baseline assumption and is only an implementation-level check. Non-unit volume ratios deliberately test benign workload changes; those runs illustrate where a baseline-relative volume estimate can report a shortfall despite no drops, or miss drops after a workload increase. Neither mode represents real telemetry or external validation; all outputs are simulated, not benchmark claims.
+
+### Local advisory model (optional)
+
+The `advise` command is explicit opt-in and supports a local Ollama-compatible model at the fixed loopback address `127.0.0.1:11434`. It verifies the ledger, selects at most 100 normalized event records, disables HTTP proxies, refuses HTTP redirects, and sends a bounded payload to that local service only. A model must already be available locally.
+
+```sh
+echotrace advise --db ./echotrace.db --model llama3.2 --question "What evidence should an analyst review next?" --limit 25
+```
+
+The model output is untrusted advisory text: review it manually and never execute generated commands. The prompt treats event fields as untrusted data and asks the model not to claim causality, event loss, or compromise. The local service itself is outside ECHO-TRACE's trust boundary; verify its configuration and do not use this command if the service is not controlled by you. No hosted provider or remote endpoint is supported.
 
 ### External ledger checkpoints
 
@@ -213,13 +260,17 @@ A local hash chain does **not** prove that all events were collected, that a sen
 
 1. Phase 0 — Research foundation: initial literature map, hypotheses, and threat model; systematic prior-art review remains.
 2. Phase 1 — Evidence ledger: implemented.
-3. Phase 2 — Evidence completeness: initial heartbeat coverage and median-rate deviation utilities implemented; calibrated/generalized EDE remains planned.
-4. Phase 3 — Provenance: observed-edge graph and connectivity paths implemented; temporal/causal reasoning remains planned.
+3. Phase 2 — Evidence completeness: initial heartbeat coverage, median-rate deviation, and an experimental aggregate bookkeeping summary implemented; calibrated/generalized EDE remains planned.
+4. Phase 3 — Provenance: observed-edge graph, connectivity paths, and non-decreasing-time constrained paths implemented; causal reasoning remains planned.
 5. Phase 4 — Counterfactual analysis: seeded synthetic dropout sensitivity implemented; counterfactual event reconstruction remains planned.
 6. Phase 5 — Uncertainty and calibration reporting: descriptive resampling sensitivity summaries and metrics for externally supplied binary predictions are implemented; predictor calibration, inferential uncertainty, and validated EDE reporting remain planned.
-7. Phase 6 — Benchmarking and ablation studies: deterministic synthetic dropout-rate sweep implemented; external datasets, labelled baselines, and validated ablations remain planned.
+7. Phase 6 — Benchmarking and ablation studies: deterministic missingness sweeps and synthetic deficit-estimator experiments with optional workload shifts implemented; external datasets, labelled baselines, and validated ablations remain planned.
 
 See `docs/` for architecture, threat model, and research materials; see `CHANGELOG.md` for release history.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing, data handling, and research-reporting guidance.
 
 ## Responsible research
 
