@@ -5,8 +5,8 @@ type: software
 authors:
   - family-names: Mahata
     given-names: Sayan
-version: 0.5.0
-date-released: "2026-12-08"
+version: 0.6.0
+date-released: "2026-12-10"
 license: Apache-2.0
 repository-code: "https://github.com/sayan9168/SAYANOX-ECHO-TRACE"
-abstract: "An experimental cybersecurity research prototype for evidence-completeness-aware threat reasoning. It implements normalized event ingestion, a hash-chained SQLite evidence ledger, checkpoints, filtered queries, re-ingestable JSONL export, exploratory baseline-relative event-volume analysis with descriptive resampling summaries, observed-edge provenance graphs, reproducible synthetic missingness experiments, and evaluation metrics for user-supplied binary probabilities and labels."
+abstract: "An experimental cybersecurity research prototype for evidence-completeness-aware threat reasoning. It implements normalized event ingestion, a hash-chained SQLite evidence ledger, checkpoints, filtered queries, re-ingestable JSONL export, exploratory baseline-relative event-volume analysis and aggregation, timestamp-ordered connectivity paths, descriptive event-to-ingest lag reports, reproducible synthetic experiments, evaluation metrics for user-supplied binary probabilities and labels, and an opt-in loopback-only local advisory interface."

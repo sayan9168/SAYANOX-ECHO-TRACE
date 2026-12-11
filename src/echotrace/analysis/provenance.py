@@ -8,9 +8,12 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import math
 from typing import Any, Iterable, Mapping
 
 from ..models import EventValidationError, parse_timestamp
+
+_MAX_TEMPORAL_PATH_STATES = 100_000
 
 
 def _format_timestamp(value: datetime) -> str:
@@ -60,13 +63,17 @@ class ProvenancePath:
 
     entities: tuple[str, ...]
     edges: tuple[ObservedEdge, ...]
+    temporal_ordered: bool = False
+    max_allowed_gap_seconds: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "classification": "inferred_connectivity_path",
+            "temporal_ordering": "non_decreasing_event_time" if self.temporal_ordered else None,
+            "max_allowed_gap_seconds": self.max_allowed_gap_seconds,
             "entities": list(self.entities),
             "supporting_events": [edge.to_dict() for edge in self.edges],
-            "warning": "Connectivity only; this path is not proof of causality, attack activity, or event completeness.",
+            "warning": "Connectivity only; this path is not proof of causality, attack activity, or event completeness. Temporal ordering alone also does not establish causality.",
         }
 
 
@@ -132,6 +139,96 @@ class ProvenanceGraph:
                 if depth < best_depth.get(next_entity, max_hops + 1):
                     best_depth[next_entity] = depth
                     queue.append((next_entity, next_entities, next_edges))
+        return None
+
+    def find_temporal_path(
+        self,
+        start: str,
+        target: str,
+        *,
+        max_hops: int = 8,
+        since: str | datetime | None = None,
+        until: str | datetime | None = None,
+        max_gap_seconds: float | None = None,
+    ) -> ProvenancePath | None:
+        """Find a shortest path with non-decreasing event timestamps.
+
+        Time bounds are half-open. ``max_gap_seconds``, when supplied, caps the
+        time between adjacent edges. These constraints do not infer causal
+        relationships or imply that adjacent events interact.
+        """
+        if not isinstance(start, str) or not start.strip():
+            raise ValueError("start entity must be a non-empty string")
+        if not isinstance(target, str) or not target.strip():
+            raise ValueError("target entity must be a non-empty string")
+        if isinstance(max_hops, bool) or not isinstance(max_hops, int) or not 1 <= max_hops <= 256:
+            raise ValueError("max_hops must be an integer from 1 to 256")
+        if max_gap_seconds is not None:
+            if isinstance(max_gap_seconds, bool) or not isinstance(max_gap_seconds, (int, float)):
+                raise ValueError("max_gap_seconds must be a finite non-negative number")
+            try:
+                max_gap_seconds = float(max_gap_seconds)
+            except (OverflowError, ValueError) as exc:
+                raise ValueError("max_gap_seconds must be a finite non-negative number") from exc
+            if not math.isfinite(max_gap_seconds) or max_gap_seconds < 0:
+                raise ValueError("max_gap_seconds must be a finite non-negative number")
+        try:
+            lower = parse_timestamp(since) if since is not None else None
+            upper = parse_timestamp(until) if until is not None else None
+        except EventValidationError as exc:
+            raise ValueError(f"invalid temporal path bound: {exc}") from exc
+        if lower is not None and upper is not None and lower >= upper:
+            raise ValueError("since must be earlier than until")
+
+        start, target = start.strip(), target.strip()
+        if start == target:
+            return (
+                ProvenancePath((start,), (), temporal_ordered=True, max_allowed_gap_seconds=max_gap_seconds)
+                if start in self.nodes else None
+            )
+        adjacency: dict[str, list[tuple[datetime, ObservedEdge]]] = {}
+        for edge in self.edges:
+            timestamp = parse_timestamp(edge.timestamp)
+            if lower is not None and timestamp < lower:
+                continue
+            if upper is not None and timestamp >= upper:
+                continue
+            adjacency.setdefault(edge.subject, []).append((timestamp, edge))
+
+        # Keep timestamp and visited entities in the queue state. A node-only
+        # visited set would incorrectly discard a later-arriving state that can
+        # continue through a temporally valid edge. Bound expansions because
+        # time-constrained simple-path search can branch exponentially.
+        queue: deque[tuple[str, tuple[str, ...], tuple[ObservedEdge, ...], datetime | None]] = deque()
+        queue.append((start, (start,), (), None))
+        explored = 0
+        while queue:
+            explored += 1
+            if explored > _MAX_TEMPORAL_PATH_STATES:
+                raise ValueError("temporal path search exceeded the 100000-state safety limit")
+            entity, entities, path_edges, last_time = queue.popleft()
+            if len(path_edges) >= max_hops:
+                continue
+            for timestamp, edge in adjacency.get(entity, ()):
+                if last_time is not None and timestamp < last_time:
+                    continue
+                if (
+                    last_time is not None
+                    and max_gap_seconds is not None
+                    and (timestamp - last_time).total_seconds() > max_gap_seconds
+                ):
+                    continue
+                next_entity = edge.object
+                if next_entity in entities:
+                    continue
+                next_edges = (*path_edges, edge)
+                next_entities = (*entities, next_entity)
+                if next_entity == target:
+                    return ProvenancePath(
+                        next_entities, next_edges, temporal_ordered=True,
+                        max_allowed_gap_seconds=max_gap_seconds,
+                    )
+                queue.append((next_entity, next_entities, next_edges, timestamp))
         return None
 
 

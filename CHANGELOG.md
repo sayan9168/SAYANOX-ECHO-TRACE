@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 — Experimental aggregate, temporal paths, synthetic evaluation, and local advice
+
+- Added an experimental aggregate of per-stream baseline-relative deficits; aggregate totals are withheld if any selected stream is inestimable.
+- Added per-source event-time-to-ledger-ingest lag quantiles and negative-delta counts, with explicit clock-skew and transport-latency caveats.
+- Added optional maximum inter-edge time-gap constraints to temporally ordered connectivity paths.
+- Added non-decreasing-timestamp provenance paths with half-open time bounds; paths remain connectivity inferences, not causal findings.
+- Added seeded, bounded synthetic deficit-estimator experiments comparing estimated shortfalls with known simulated drops, including optional benign workload shifts to expose baseline bias; no external-validation claims are made.
+- Added explicit opt-in advisory requests to a fixed loopback-only Ollama-compatible service, with proxy discovery disabled, bounded inputs, and untrusted-output warnings.
+- Added unit, malformed-input, deterministic experiment, and CLI tests; expanded research, architecture, and threat-model documentation.
+
 ## 0.5.0 — Descriptive uncertainty and calibration metrics
 
 - Added deterministic resampling sensitivity intervals for baseline-rate, expected-count, and estimated-deficit summaries.
